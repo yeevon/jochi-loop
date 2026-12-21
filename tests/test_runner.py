@@ -500,19 +500,35 @@ class DryRunAndCliTests(unittest.TestCase):
             self.assertEqual(h.state()['stop_reason'], 'complete')
             self.assertFalse((REPO_ROOT / '.ralph').exists())
 
-    def test_example_workflow_dry_run_from_jochi_loop(self):
+    def test_example_workflow_dry_run_standalone_and_in_fresh_repo(self):
+        example_dir = REPO_ROOT / 'examples/two-step'
         dry = subprocess.run(
-            ['bash', str(TOOLS_RALPH), '--workflow', 'examples/two-step/workflow.json',
-             '--param', 'item=lantern', '--dry-run'],
-            cwd=REPO_ROOT,
+            ['bash', str(TOOLS_RALPH), '--param', 'item=lantern', '--dry-run'],
+            cwd=example_dir,
             capture_output=True,
             text=True,
         )
         self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn('Protected: checks/**, prompts/**, workflow.json, .ralph/**, .ralph', dry.stdout)
         self.assertIn('Step 1: spec', dry.stdout)
         self.assertIn('Step 2: summary', dry.stdout)
         self.assertIn('out/lantern/spec.json', dry.stdout)
         self.assertIn('out/lantern/summary.md', dry.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            import shutil
+            target_repo = Path(tmp) / 'fresh-repo'
+            shutil.copytree(example_dir, target_repo)
+            subprocess.run(['git', '-C', str(target_repo), 'init', '-q'], check=True)
+            copied_dry = subprocess.run(
+                ['bash', str(TOOLS_RALPH), '--param', 'item=lantern', '--dry-run'],
+                cwd=target_repo,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(copied_dry.returncode, 0, copied_dry.stderr)
+            self.assertIn('python3 checks/check_spec.py out/lantern/spec.json lantern', copied_dry.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

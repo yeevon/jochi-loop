@@ -1,22 +1,22 @@
 {
   "parameters": ["item"],
   "protected": [
-    "examples/two-step/checks/**",
-    "examples/two-step/prompts/**",
-    "examples/two-step/workflow.json"
+    "checks/**",
+    "prompts/**",
+    "workflow.json"
   ],
   "steps": [
     {
       "id": "spec",
-      "prompt": "examples/two-step/prompts/spec.md",
+      "prompt": "prompts/spec.md",
       "writes": ["out/{item}/spec.json"],
-      "check": "python3 examples/two-step/checks/check_spec.py out/{item}/spec.json {item}"
+      "check": "python3 checks/check_spec.py out/{item}/spec.json {item}"
     },
     {
       "id": "summary",
-      "prompt": "examples/two-step/prompts/summary.md",
+      "prompt": "prompts/summary.md",
       "writes": ["out/{item}/summary.md"],
-      "check": "python3 examples/two-step/checks/check_summary.py out/{item}/spec.json out/{item}/summary.md"
+      "check": "python3 checks/check_summary.py out/{item}/spec.json out/{item}/summary.md"
     }
   ]
 }

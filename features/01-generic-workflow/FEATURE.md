@@ -57,7 +57,6 @@ The copied [ralph/runner.py](../../ralph/runner.py) has a solid core loop (fresh
 | [STORY-009 · Update CLI wrapper and standalone runner test suite](stories/STORY-009.md) | STORY-008 |
 | [STORY-010 · Prove Feature 01 on a real 2-step workflow run](stories/STORY-010.md) | STORY-009 |
 
-
 ## Bugs
 
 | Bug | Severity | Status |
@@ -65,3 +64,4 @@ The copied [ralph/runner.py](../../ralph/runner.py) has a solid core loop (fresh
 | [BUG-001 · Valid `blocked.json` stop reason overwritten by repeated `paths` finding](bugs/BUG-001.md) | Medium | Fixed |
 | [BUG-002 · `--resume --limit N` runs an extra pass when `passes >= N`](bugs/BUG-002.md) | Low | Fixed |
 | [BUG-003 · Invalid `blocked.json` is left behind and committed if the step passes](bugs/BUG-003.md) | Low | Fixed |
+| [BUG-004 · `examples/two-step/workflow.json` hardcodes `examples/two-step/` path prefix](bugs/BUG-004.md) | Low | Fixed |
