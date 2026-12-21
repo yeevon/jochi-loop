@@ -1,0 +1,25 @@
+# Jochi Loop — Features
+
+Jochi Loop is a standalone, generic, agent-agnostic workflow runner evolved from the external `ralph` runner in `goblin-return-rpg`. The `ralph` package and `tools/ralph` CLI naming are kept to reflect its lineage.
+
+See [story-pipeline-design.md](../design/story-pipeline-design.md) for the overall redesign context and [IDEAS.md](IDEAS.md) for deferred enhancements.
+
+## Build order
+
+Each feature must pass its automated suite and be proven on a real agent run before starting the next feature.
+
+| # | Feature | Depends on | Status |
+| --- | --- | --- | --- |
+| 01 | [Generic workflow runner](01-generic-workflow/FEATURE.md) | None | Proposed |
+| 02 | [Agent-agnostic execution and cross-agent resume](02-agent-agnostic/FEATURE.md) | 01 | Proposed |
+| 03 | [DAG scheduling and cross-step retriggering](03-dag-retrigger/FEATURE.md) | 02 | Proposed |
+| 04 | [Concurrent execution with isolated working copies](04-concurrent-isolation/FEATURE.md) | 03 | Proposed |
+
+## Guiding decisions
+
+- **Keep `ralph` naming:** The Python package (`ralph/`) and CLI entrypoint (`tools/ralph`) stay named `ralph` inside the `jochi-loop` project.
+- **Target repo owns run state and logs:** Runner state and logs live inside the target repository under `.ralph/` (`.ralph/state.json`, `.ralph/progress.md`, `.ralph/runs/<run_id>/pass-NN.md`), committed on that repo's `ralph/<run_id>` branch. `jochi-loop` itself stores no runtime state.
+- **One agent per run for initial setup:** All steps in a run use the same configured agent. Per-step model/tier routing (such as Carbon for coder and Neon for reviewer) is deferred to [I-001](IDEAS.md#i-001--per-step-model-or-tier-routing).
+- **Option 2 concurrency isolation:** Concurrent steps run in isolated working copies rather than sharing one working tree, so stray edits are attributable and never reach the main tree.
+- **Domain-agnostic boundary:** `jochi-loop` knows nothing about stories, days, characters, or games. Its only contract with any target project is `workflow.json` and the agent configuration.
+- **No backwards compatibility with Goblin Return archives:** Old revisions and story-specific scripts stay in `goblin-return-rpg`.

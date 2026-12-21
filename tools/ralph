@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Start or resume an external Ralph run: tools/ralph DAY [--resume] [--dry-run] [--limit N]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+exec .venv/bin/python -B -m ralph.runner "$@"
