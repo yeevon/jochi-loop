@@ -1,6 +1,6 @@
 {
-  "max_iterations": 20,
   "checks": [
+    "tests.test_workflow",
     "tests.test_runner"
   ]
 }

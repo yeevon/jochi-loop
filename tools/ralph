@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# Start or resume an external Ralph run: tools/ralph DAY [--resume] [--dry-run] [--limit N]
+# Start or resume an external Ralph run:
+#   tools/ralph [--workflow PATH] [--param KEY=VALUE ...] [--resume] [--dry-run] [--limit N]
 set -euo pipefail
-cd "$(dirname "$0")/.."
-exec .venv/bin/python -B -m ralph.runner "$@"
+RALPH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -x "${RALPH_ROOT}/.venv/bin/python" ]]; then
+  PYTHON="${RALPH_ROOT}/.venv/bin/python"
+else
+  PYTHON="python3"
+fi
+export PYTHONPATH="${RALPH_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+exec "${PYTHON}" -B -m ralph.runner "$@"

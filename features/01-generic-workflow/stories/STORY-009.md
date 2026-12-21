@@ -1,6 +1,6 @@
 # STORY-009 · Update CLI wrapper and standalone runner test suite
 
-**Proposed** · Depends on: [STORY-008](STORY-008.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-008](STORY-008.md) · [Feature 01](../FEATURE.md)
 
 Make `tools/ralph`, `ralph/check.py`, and `tests/test_runner.py` work cleanly standalone in `jochi-loop` without requiring Goblin Return's `.venv` or test modules.
 
