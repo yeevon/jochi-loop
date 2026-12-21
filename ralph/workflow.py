@@ -43,6 +43,60 @@ def normalize_workflow_ref(root, spec):
         return str(resolved)
 
 
+def parse_params(raw):
+    """Parse CLI --param KEY=VALUE entries or validate a parameter mapping."""
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return {str(k): str(v) for k, v in raw.items()}
+    params = {}
+    for entry in raw:
+        if not isinstance(entry, str) or '=' not in entry:
+            raise Stop(f'Invalid --param {entry!r}: expected KEY=VALUE')
+        key, _, value = entry.partition('=')
+        if not key or not _PARAM_NAME.match(key):
+            raise Stop(f'Invalid parameter name {key!r} in --param {entry!r}')
+        if key in params:
+            raise Stop(f'Duplicate --param {key!r}')
+        params[key] = value
+    return params
+
+
+def substitute(template, declared, values=None, *, context='workflow'):
+    """Validate and optionally substitute {name} placeholders in a workflow field."""
+    declared_set = set(declared)
+    pieces = []
+    try:
+        parsed = list(string.Formatter().parse(template))
+    except ValueError as exc:
+        raise Stop(f'Invalid placeholder syntax in {context} ({template!r}): {exc}') from exc
+    for literal, field_name, format_spec, conversion in parsed:
+        pieces.append(literal)
+        if field_name is None:
+            continue
+        if not field_name or format_spec or conversion or not _PARAM_NAME.match(field_name):
+            token = field_name or ''
+            if conversion:
+                token += f'!{conversion}'
+            if format_spec:
+                token += f':{format_spec}'
+            raise Stop(f'Invalid placeholder {{{token}}} in {context}: {template!r}')
+        if field_name not in declared_set:
+            raise Stop(f'Unknown placeholder {{{field_name}}} in {context}: {template!r}')
+        if values is not None:
+            pieces.append(str(values[field_name]))
+        else:
+            pieces.append('{' + field_name + '}')
+    return ''.join(pieces)
+
+
+def substitute_known(text, values):
+    """Substitute declared {param} tokens inside markdown prompt text while leaving other braces intact."""
+    if not values:
+        return text
+    return _PLACEHOLDER_IN_TEXT.sub(lambda m: str(values[m.group(1)]) if m.group(1) in values else m.group(0), text)
+
+
 def _require_non_empty_str(value, label):
     if not isinstance(value, str) or not value.strip():
         raise Stop(f'{label} must be a non-empty string')
@@ -82,6 +136,7 @@ def load_workflow(root, spec='workflow.json'):
     protected = []
     for idx, item in enumerate(raw_protected):
         glob = _require_non_empty_str(item, f"Workflow 'protected[{idx}]'")
+        substitute(glob, parameters, None, context=f'protected[{idx}]')
         protected.append(glob)
 
     raw_steps = data.get('steps')
@@ -99,6 +154,7 @@ def load_workflow(root, spec='workflow.json'):
         seen_ids.add(step_id)
 
         prompt = _require_non_empty_str(raw_step.get('prompt'), f"Step {step_id!r} 'prompt'")
+        substitute(prompt, parameters, None, context=f"step {step_id!r} 'prompt'")
 
         raw_writes = raw_step.get('writes')
         if not isinstance(raw_writes, list) or not raw_writes:
@@ -106,9 +162,11 @@ def load_workflow(root, spec='workflow.json'):
         writes = []
         for w_idx, item in enumerate(raw_writes):
             glob = _require_non_empty_str(item, f"Step {step_id!r} 'writes[{w_idx}]'")
+            substitute(glob, parameters, None, context=f"step {step_id!r} 'writes[{w_idx}]'")
             writes.append(glob)
 
         check = _require_non_empty_str(raw_step.get('check'), f"Step {step_id!r} 'check'")
+        substitute(check, parameters, None, context=f"step {step_id!r} 'check'")
 
         step = dict(raw_step)
         step.update(id=step_id, prompt=prompt, writes=writes, check=check)
@@ -119,4 +177,47 @@ def load_workflow(root, spec='workflow.json'):
         'protected': protected,
         'steps': steps,
     }
+
+
+def resolve_workflow(root, workflow, params):
+    """Validate parameter values, resolve placeholders, and verify step prompt files exist."""
+    declared = workflow['parameters']
+    declared_set = set(declared)
+    unknown = [k for k in params if k not in declared_set]
+    if unknown:
+        raise Stop(f"Unknown parameter(s): {', '.join(unknown)}")
+    missing = [k for k in declared if k not in params]
+    if missing:
+        raise Stop(f"Missing required parameter(s): {', '.join(missing)}")
+
+    ordered_params = {k: str(params[k]) for k in declared}
+    resolved_protected = [
+        substitute(glob, declared, ordered_params, context=f'protected[{idx}]')
+        for idx, glob in enumerate(workflow['protected'])
+    ]
+
+    root_path = Path(root).resolve()
+    resolved_steps = []
+    for step in workflow['steps']:
+        step_id = step['id']
+        prompt_rel = substitute(step['prompt'], declared, ordered_params, context=f"step {step_id!r} 'prompt'")
+        prompt_file = root_path / prompt_rel
+        if not prompt_file.is_file():
+            raise Stop(f'Missing prompt file for step {step_id!r}: {prompt_rel}')
+        writes = [
+            substitute(glob, declared, ordered_params, context=f"step {step_id!r} 'writes[{idx}]'")
+            for idx, glob in enumerate(step['writes'])
+        ]
+        check = substitute(step['check'], declared, ordered_params, context=f"step {step_id!r} 'check'")
+        resolved = dict(step)
+        resolved.update(prompt=prompt_rel, writes=writes, check=check)
+        resolved_steps.append(resolved)
+
+    return {
+        'parameters': list(declared),
+        'params': ordered_params,
+        'protected': resolved_protected,
+        'steps': resolved_steps,
+    }
+
 

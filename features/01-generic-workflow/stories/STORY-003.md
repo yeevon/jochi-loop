@@ -1,6 +1,6 @@
 # STORY-003 · Accept named CLI parameters and substitute placeholders
 
-**Proposed** · Depends on: [STORY-002](STORY-002.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-002](STORY-002.md) · [Feature 01](../FEATURE.md)
 
 Replace the hardcoded positional `DAY` argument with named parameters declared in `workflow.json` and substitute them into step paths and check commands.
 

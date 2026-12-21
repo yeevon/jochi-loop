@@ -101,6 +101,55 @@ class WorkflowValidationTests(unittest.TestCase):
                 wf.load_workflow(tmp)
 
 
+class ParameterAndPlaceholderTests(unittest.TestCase):
+    def test_param_parsing_and_substitution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prompts').mkdir()
+            (root / 'prompts/roster.md').write_text('Extract roster for {day}.\n', encoding='utf-8')
+            (root / 'workflow.json').write_text(json.dumps({
+                'parameters': ['day'],
+                'protected': ['checks/**'],
+                'steps': [{
+                    'id': 'roster',
+                    'prompt': 'prompts/roster.md',
+                    'writes': ['out/day-{day}/roster.json'],
+                    'check': 'python3 -m checks.roster out/day-{day}/roster.json',
+                }],
+            }), encoding='utf-8')
+
+            loaded = wf.load_workflow(root)
+            params = wf.parse_params(['day=001'])
+            resolved = wf.resolve_workflow(root, loaded, params)
+            step = resolved['steps'][0]
+            self.assertEqual(step['writes'], ['out/day-001/roster.json'])
+            self.assertEqual(step['check'], 'python3 -m checks.roster out/day-001/roster.json')
+
+            with self.assertRaisesRegex(wf.Stop, 'Missing required parameter'):
+                wf.resolve_workflow(root, loaded, {})
+
+            with self.assertRaisesRegex(wf.Stop, 'Unknown parameter'):
+                wf.resolve_workflow(root, loaded, {'day': '001', 'extra': '2'})
+
+            with self.assertRaisesRegex(wf.Stop, 'expected KEY=VALUE'):
+                wf.parse_params(['day001'])
+
+    def test_unknown_placeholder_rejected_before_pass_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'workflow.json').write_text(json.dumps({
+                'parameters': ['day'],
+                'steps': [{
+                    'id': 'roster',
+                    'prompt': 'prompts/roster.md',
+                    'writes': ['out/{undeclared}/roster.json'],
+                    'check': 'true',
+                }],
+            }), encoding='utf-8')
+            with self.assertRaisesRegex(wf.Stop, r'Unknown placeholder \{undeclared\}'):
+                wf.load_workflow(root)
+
+
 
 if __name__ == '__main__':
     unittest.main()
