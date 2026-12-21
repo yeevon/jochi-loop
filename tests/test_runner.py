@@ -296,7 +296,7 @@ class PathEnforcementTests(unittest.TestCase):
             ])
             state = h.run(limit=1)
             self.assertEqual(state['stop_reason'], 'limit')
-
+            self.assertFalse((h.root / 'blocked.json').exists())
 
     def test_valid_blocked_json_not_overwritten_by_repeated_paths_finding(self):
         blocker = {
@@ -315,6 +315,25 @@ class PathEnforcementTests(unittest.TestCase):
             self.assertEqual(state['passes'], 2)
             self.assertFalse((h.root / 'stray.txt').exists())
             self.assertTrue((h.root / 'blocked.json').is_file())
+
+    def test_invalid_blocked_json_reverted_and_rejected_even_when_step_output_valid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(tmp, actions=[
+                {
+                    'write': {
+                        'out/alpha/one.json': {'ok': True},
+                        'blocked.json': {'owner': 'step1', 'reason': 'bad', 'evidence': []},
+                    },
+                },
+                {'write': {'out/alpha/one.json': {'ok': True}}},
+                {'write': {'out/alpha/two.json': {'ok': True}}},
+            ])
+            state = h.run(limit=5)
+            self.assertEqual(state['stop_reason'], 'complete')
+            self.assertEqual(state['passes'], 3)
+            self.assertFalse((h.root / 'blocked.json').exists())
+            tracked = h.git('ls-tree', '-r', '--name-only', 'HEAD').splitlines()
+            self.assertNotIn('blocked.json', tracked)
 
 
 class StateHistoryAndResumeTests(unittest.TestCase):
@@ -494,7 +513,6 @@ class DryRunAndCliTests(unittest.TestCase):
         self.assertIn('Step 2: summary', dry.stdout)
         self.assertIn('out/lantern/spec.json', dry.stdout)
         self.assertIn('out/lantern/summary.md', dry.stdout)
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -343,27 +343,45 @@ class Runner:
             })
         return None
 
-    def blocked(self):
+    def inspect_blocker(self, step, findings):
         path = self.root / 'blocked.json'
         if not path.is_file():
             return None
+
+        def reject(problem):
+            self.revert(['blocked.json'])
+            self.out(f"Reverted invalid blocked.json in step {step['id']}: {problem}")
+            findings.append({
+                'owner': step['id'],
+                'check': 'blocked',
+                'reason': (
+                    f'Invalid blocked.json ({problem}); expected a JSON object with '
+                    'non-empty owner, reason, and evidence list'
+                ),
+            })
+            return None
+
         try:
             data = load_json(path)
-        except (OSError, ValueError):
-            return None
+        except (OSError, ValueError) as exc:
+            return reject(str(exc))
         if not isinstance(data, dict):
-            return None
+            return reject('root must be a JSON object')
         owner = data.get('owner')
         reason = data.get('reason')
         evidence = data.get('evidence')
+        if not isinstance(owner, str) or not owner.strip():
+            return reject("missing non-empty 'owner'")
+        if not isinstance(reason, str) or not reason.strip():
+            return reject("missing non-empty 'reason'")
         if (
-            isinstance(owner, str) and owner.strip()
-            and isinstance(reason, str) and reason.strip()
-            and isinstance(evidence, list) and evidence
-            and all(isinstance(item, str) and item.strip() for item in evidence)
+            not isinstance(evidence, list)
+            or not evidence
+            or not all(isinstance(item, str) and item.strip() for item in evidence)
         ):
-            return data
-        return None
+            return reject("missing non-empty 'evidence' list of strings")
+        return data
+
     def commit(self, step_id, passes, outcome):
         self.git('add', '-A')
         subject = f"ralph {self.state['run_id']} {step_id} pass {passes} {outcome}"
@@ -400,7 +418,7 @@ class Runner:
         findings = []
         check_rc = 0
         halted = self.enforce_paths(step, findings)
-        blocker = None if halted else self.blocked()
+        blocker = None if halted else self.inspect_blocker(step, findings)
         if halted:
             state['stop_reason'] = halted
         elif blocker:
