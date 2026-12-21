@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -460,8 +461,10 @@ class Runner:
     def log(self, step_id, passes, exit_code, failure, base):
         progress = self.root / PROGRESS
         progress.parent.mkdir(parents=True, exist_ok=True)
+        agent = self.state.get('agent') or self.agent_name
         line = (
             f"- {datetime.now(timezone.utc).isoformat(timespec='seconds')} · {self.state['run_id']}"
+            f" · agent {agent}"
             f" · step {step_id} · pass {passes} · check exit {exit_code} · failure {failure or 'none'}"
             f" · base {base[:12]}\n"
         )
@@ -475,6 +478,7 @@ class Runner:
 
     def one_pass(self):
         state = self.state
+        state['agent'] = self.agent_name
         steps = self.workflow['steps']
         step_index = state['step_index']
         step = steps[step_index]
@@ -531,6 +535,13 @@ class Runner:
 
     # Run and dry-run
 
+    @staticmethod
+    def _format_command_template(entry):
+        return ' '.join(
+            shlex.quote(part) if (not part or any(ch.isspace() for ch in part)) else part
+            for part in entry['command']
+        )
+
     def start(self):
         if self.changed():
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
@@ -545,6 +556,7 @@ class Runner:
                 raise Stop(f"Invalid step_index {previous.get('step_index')} in {STATE}")
             self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(previous)
             self.git('switch', '-q', previous['branch'])
+            previous['agent'] = self.agent_name
             self.state = previous
             return
         if self.resume:
@@ -560,6 +572,7 @@ class Runner:
             'run_id': run_id,
             'workflow': self.workflow_ref,
             'params': dict(self.workflow['params']),
+            'agent': self.agent_name,
             'branch': branch,
             'step_index': 0,
             'step_id': first_step,
@@ -592,17 +605,24 @@ class Runner:
             if not previous or previous.get('finished'):
                 raise Stop('No unfinished run to resume')
             wf_ref, resolved = self._prepare_config(previous)
+            agents_cfg, agent_name, agent_entry = self._prepare_agent(previous)
             run_id = previous['run_id']
             branch = previous['branch']
         else:
             wf_ref, resolved = self._prepare_config(None)
+            agents_cfg, agent_name, agent_entry = self._prepare_agent(None)
             run_id = self.next_run_id()
             branch = f'ralph/{run_id}'
 
         self.workflow_ref = wf_ref
         self.workflow = resolved
+        self.agents_config = agents_cfg
+        self.agent_name = agent_name
+        self.agent_entry = agent_entry
+        cmd_template = self._format_command_template(agent_entry)
         lines = [
             f'Run {run_id} · branch {branch} · workflow {wf_ref}',
+            f'Agent: {agent_name} · command: {cmd_template}',
             f'Pass limit: {self.limit}',
             'Protected: ' + ', '.join(self.protected_globs()),
         ]
