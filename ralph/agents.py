@@ -1,6 +1,8 @@
 """Load, validate, and render declarative agents.json configurations."""
+import os
 from pathlib import Path
 import re
+import shutil
 import string
 
 from ralph.workflow import Stop, load_json, substitute
@@ -113,3 +115,25 @@ def load_agents(root, spec=None):
         'agents': agents,
         'default_agent': default_agent,
     }
+
+
+def validate_agent_executable(root, agent_name, entry):
+    """Verify the selected agent's executable exists and is executable before pass 0."""
+    root_path = Path(root).resolve()
+    exe = substitute(
+        entry['command'][0],
+        ('workdir',),
+        {'workdir': str(root_path)},
+        context=f"agent {agent_name!r} 'command[0]'",
+    )
+    if '/' in exe:
+        candidate = Path(exe)
+        target = candidate if candidate.is_absolute() else (root_path / candidate)
+        if not (target.is_file() and os.access(target, os.X_OK)):
+            raise Stop(f'Agent {agent_name!r} executable not found or not executable: {exe}')
+        return str(target)
+
+    resolved = shutil.which(exe)
+    if not resolved:
+        raise Stop(f'Agent {agent_name!r} executable not found on PATH: {exe}')
+    return resolved

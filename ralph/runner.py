@@ -11,6 +11,10 @@ import subprocess
 import sys
 import tempfile
 
+from ralph.agents import (
+    load_agents,
+    validate_agent_executable,
+)
 from ralph.workflow import (
     Stop,
     load_json,
@@ -44,12 +48,13 @@ def failure_id(findings):
 
 
 class Runner:
-    def __init__(self, root, *, workflow=None, params=None, codex='codex', limit=None,
-                 resume=False, timeout=3600, out=print):
+    def __init__(self, root, *, workflow=None, params=None, agent=None, agents=None,
+                 limit=None, resume=False, timeout=3600, out=print):
         self.root = Path(root).resolve()
         self.workflow_arg = workflow
         self.params_arg = params
-        self.codex = codex
+        self.agent_arg = agent
+        self.agents_arg = agents
         if limit is not None and limit < 1:
             raise Stop('Pass limit must be at least 1')
         self.limit = DEFAULT_LIMIT if limit is None else limit
@@ -58,6 +63,9 @@ class Runner:
         self.out = out
         self.workflow_ref = None
         self.workflow = None
+        self.agents_config = None
+        self.agent_name = None
+        self.agent_entry = None
         self.state = None
 
     # Paths and git
@@ -189,6 +197,30 @@ class Runner:
         resolved = resolve_workflow(self.root, raw_wf, params)
         return wf_ref, resolved
 
+    def _prepare_agent(self, previous=None):
+        """Load agents configuration, select the active agent, and verify its executable."""
+        cfg = load_agents(self.root, self.agents_arg)
+        if self.agent_arg is not None:
+            if not isinstance(self.agent_arg, str) or not self.agent_arg.strip():
+                raise Stop('Agent name must be a non-empty string')
+            agent_name = self.agent_arg
+        elif previous is not None:
+            saved_agent = previous.get('agent')
+            if isinstance(saved_agent, str) and saved_agent in cfg['agents']:
+                agent_name = saved_agent
+            else:
+                agent_name = cfg['default_agent']
+        else:
+            agent_name = cfg['default_agent']
+
+        if agent_name not in cfg['agents']:
+            available = ', '.join(cfg['agents'])
+            raise Stop(f'Unknown agent {agent_name!r} (available: {available})')
+
+        entry = cfg['agents'][agent_name]
+        validate_agent_executable(self.root, agent_name, entry)
+        return cfg, agent_name, entry
+
     # Prompts
 
     def protected_globs(self):
@@ -224,15 +256,20 @@ class Runner:
     # Agent and external check execution
 
     def invoke(self, text, label):
-        """One fresh, non-resumed Codex session. Its final message is kept for the record only."""
+        """One fresh, non-resumed agent session. Its final message is kept for the record only."""
+        if self.agent_entry is None:
+            self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(self.state)
         with tempfile.TemporaryDirectory() as tmp:
             last = Path(tmp) / 'last.md'
-            command = [self.codex, 'exec', '-C', str(self.root), '-s', 'workspace-write', '-o', str(last), '-']
+            command = [
+                tok.replace('{workdir}', str(self.root)).replace('{message_file}', str(last))
+                for tok in self.agent_entry['command']
+            ]
             try:
                 result = subprocess.run(command, input=text, text=True, cwd=self.root, timeout=self.timeout,
                                         capture_output=True)
             except FileNotFoundError as exc:
-                raise Stop(f'Agent executable not found: {self.codex}') from exc
+                raise Stop(f'Agent executable not found for {self.agent_name!r}: {exc}') from exc
             except subprocess.TimeoutExpired:
                 self.out(f'{label} timed out after {self.timeout}s')
                 return last.read_text(encoding='utf-8') if last.is_file() else ''
@@ -473,6 +510,7 @@ class Runner:
             self.workflow_ref, self.workflow = self._prepare_config(previous)
             if previous.get('step_index', -1) < 0 or previous['step_index'] >= len(self.workflow['steps']):
                 raise Stop(f"Invalid step_index {previous.get('step_index')} in {STATE}")
+            self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(previous)
             self.git('switch', '-q', previous['branch'])
             self.state = previous
             return
@@ -480,6 +518,7 @@ class Runner:
             raise Stop('No unfinished run to resume')
 
         self.workflow_ref, self.workflow = self._prepare_config(None)
+        self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(None)
         run_id = self.next_run_id()
         branch = f'ralph/{run_id}'
         self.git('switch', '-q', '-c', branch)
@@ -550,6 +589,10 @@ def main(argv=None):
     parser.add_argument('--workflow', help='Path to workflow.json (default: workflow.json)')
     parser.add_argument('--param', action='append', default=[], metavar='KEY=VALUE',
                         help='Named workflow parameter (repeatable)')
+    parser.add_argument('--agent', metavar='NAME',
+                        help='Agent name from agents.json (default: configured default_agent)')
+    parser.add_argument('--agents', metavar='PATH',
+                        help='Path to agents.json (default: <repo>/agents.json or bundled ralph/agents.json)')
     parser.add_argument('--resume', action='store_true', help='Resume an unfinished run')
     parser.add_argument('--dry-run', action='store_true', help='Validate and preview resolved workflow')
     parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
@@ -560,6 +603,8 @@ def main(argv=None):
             Path.cwd(),
             workflow=args.workflow,
             params=args.param,
+            agent=args.agent,
+            agents=args.agents,
             limit=args.limit,
             resume=args.resume,
             timeout=args.timeout,

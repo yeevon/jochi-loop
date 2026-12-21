@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start or resume an external Ralph run:
-#   tools/ralph [--workflow PATH] [--param KEY=VALUE ...] [--resume] [--dry-run] [--limit N]
+#   tools/ralph [--workflow PATH] [--param KEY=VALUE ...] [--agent NAME] [--agents PATH] [--resume] [--dry-run] [--limit N]
 set -euo pipefail
 RALPH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ -x "${RALPH_ROOT}/.venv/bin/python" ]]; then
