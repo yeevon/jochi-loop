@@ -1,6 +1,6 @@
 # STORY-004 · Run external check commands and parse JSON findings
 
-**Proposed** · Depends on: [STORY-003](STORY-003.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-003](STORY-003.md) · [Feature 01](../FEATURE.md)
 
 Execute each step's `check` command as an external subprocess and decide pass or failure strictly from its exit code and JSON findings output.
 

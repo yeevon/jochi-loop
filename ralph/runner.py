@@ -13,6 +13,7 @@ import tempfile
 from ralph.workflow import (
     Stop,
     load_json,
+    loads_json,
     load_workflow,
     normalize_workflow_ref,
     parse_params,
@@ -22,7 +23,10 @@ from ralph.workflow import (
 
 def failure_id(findings):
     """Stable across order. Changes when any finding is fixed or added."""
-    pairs = sorted({(f['owner'], f['check']) for f in findings})
+    pairs = sorted({
+        (f['owner'], f['check'] if f.get('check') else f['reason'])
+        for f in findings
+    })
     return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()[:12]
 
 
@@ -82,4 +86,79 @@ class Runner:
         raw_wf = load_workflow(self.root, wf_ref)
         resolved = resolve_workflow(self.root, raw_wf, params)
         return wf_ref, resolved
+
+
+    def run_check(self, step):
+        """Execute step check command in repo root and return (exit_code, findings)."""
+        step_id = step['id']
+        try:
+            result = subprocess.run(
+                step['check'],
+                shell=True,
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return 1, [{
+                'owner': step_id,
+                'check': 'timeout',
+                'reason': f"Check command timed out after {self.timeout}s: {step['check']}",
+            }]
+
+        if result.returncode == 0:
+            return 0, []
+
+        return result.returncode, self._parse_check_findings(
+            step_id, result.returncode, result.stdout, result.stderr
+        )
+
+    def _parse_check_findings(self, step_id, returncode, stdout, stderr):
+        def bad_output(message):
+            snippets = []
+            if stdout and stdout.strip():
+                snippets.append('stdout: ' + stdout.strip()[:400])
+            if stderr and stderr.strip():
+                snippets.append('stderr: ' + stderr.strip()[:400])
+            context = f" ({'; '.join(snippets)})" if snippets else ' (empty output)'
+            return [{
+                'owner': step_id,
+                'check': 'check-output',
+                'reason': f'Check exited {returncode} with invalid findings output: {message}{context}',
+            }]
+
+        if not stdout or not stdout.strip():
+            return bad_output('stdout was empty')
+        try:
+            raw = loads_json(stdout)
+        except ValueError as exc:
+            return bad_output(f'invalid JSON: {exc}')
+
+        if not isinstance(raw, list) or not raw:
+            return bad_output('expected a non-empty JSON list of findings')
+
+        parsed = []
+        for idx, item in enumerate(raw):
+            if not isinstance(item, dict):
+                return bad_output(f'finding[{idx}] is not an object')
+            owner = item.get('owner')
+            reason = item.get('reason')
+            if not isinstance(owner, str) or not owner.strip():
+                return bad_output(f"finding[{idx}] missing non-empty 'owner'")
+            if not isinstance(reason, str) or not reason.strip():
+                return bad_output(f"finding[{idx}] missing non-empty 'reason'")
+            finding = {'owner': owner, 'reason': reason}
+            if 'check' in item and item['check'] is not None:
+                check_val = item['check']
+                if not isinstance(check_val, str) or not check_val.strip():
+                    return bad_output(f"finding[{idx}] 'check' must be a non-empty string")
+                finding['check'] = check_val
+            elif 'id' in item and item['id'] is not None:
+                id_val = item['id']
+                if not isinstance(id_val, str) or not id_val.strip():
+                    return bad_output(f"finding[{idx}] 'id' must be a non-empty string")
+                finding['check'] = id_val
+            parsed.append(finding)
+        return parsed
 
