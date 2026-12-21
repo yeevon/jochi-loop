@@ -1,6 +1,7 @@
 {
   "checks": [
     "tests.test_workflow",
+    "tests.test_agents",
     "tests.test_runner"
   ]
 }

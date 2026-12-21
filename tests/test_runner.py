@@ -1,7 +1,8 @@
-"""Standalone runner tests for Feature 01 (STORY-001 through STORY-009) using a stub agent."""
+"""Standalone runner tests for Feature 01 and Feature 02 using declarative stub agents."""
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,11 +19,54 @@ import json, os, sys
 from pathlib import Path
 
 args = sys.argv[1:]
-root = Path(args[args.index('-C') + 1])
-prompt = sys.stdin.read()
+name = 'unknown'
+root = Path.cwd()
+prompt_mode = 'stdin'
+prompt = None
+out_file = None
+to_stdout = False
+
+i = 0
+while i < len(args):
+    tok = args[i]
+    if tok == '--name':
+        name = args[i + 1]
+        i += 2
+    elif tok == '-C':
+        root = Path(args[i + 1])
+        i += 2
+    elif tok == '--prompt-arg':
+        prompt_mode = 'arg'
+        prompt = args[i + 1]
+        i += 2
+    elif tok == '--prompt-file':
+        prompt_mode = 'file'
+        prompt = Path(args[i + 1]).read_text(encoding='utf-8')
+        i += 2
+    elif tok == '-o':
+        out_file = Path(args[i + 1])
+        i += 2
+    elif tok == '--stdout':
+        to_stdout = True
+        i += 1
+    else:
+        i += 1
+
+stdin_text = sys.stdin.read()
+if prompt_mode == 'stdin':
+    prompt = stdin_text
+
 log = Path(os.environ['STUB_LOG'])
 with log.open('a', encoding='utf-8') as stream:
-    stream.write(json.dumps(dict(args=args, prompt=prompt)) + '\\n')
+    stream.write(json.dumps(dict(
+        agent=name,
+        args=args,
+        cwd=str(Path.cwd()),
+        prompt_mode=prompt_mode,
+        stdin=stdin_text,
+        prompt=prompt,
+    )) + '\\n')
+
 calls = sum(1 for _ in log.open(encoding='utf-8'))
 actions = json.loads(Path(os.environ['STUB_ACTIONS']).read_text(encoding='utf-8'))
 action = actions[calls - 1] if calls <= len(actions) else {{}}
@@ -32,8 +76,14 @@ for path, content in action.get('write', {{}}).items():
     target.write_text(content if isinstance(content, str) else json.dumps(content), encoding='utf-8')
 for path in action.get('delete', []):
     (root / path).unlink(missing_ok=True)
-if '-o' in args:
-    Path(args[args.index('-o') + 1]).write_text(action.get('message', 'Completed pass.\\n'), encoding='utf-8')
+
+message = action.get('message', 'Completed pass.\\n')
+if 'stderr' in action:
+    sys.stderr.write(action['stderr'])
+if out_file is not None and message is not None:
+    out_file.write_text(message, encoding='utf-8')
+if to_stdout and message is not None:
+    sys.stdout.write(message)
 sys.exit(action.get('exit', 0))
 '''
 
@@ -68,9 +118,9 @@ sys.exit(0)
 
 
 class Harness:
-    """Disposable target git repository with a 2-step workflow, real check subprocess, and stub agent."""
+    """Disposable target git repository with a 2-step workflow, real check subprocess, and stub agents."""
 
-    def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None):
+    def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None, agents=None):
         self.tmp = Path(tmp)
         self.root = self.tmp / 'target-repo'
         self.bin = self.tmp / 'bin'
@@ -86,7 +136,7 @@ class Harness:
 
         default_wf = {
             'parameters': ['item'],
-            'protected': ['checks/**', 'prompts/**', 'workflow.json'],
+            'protected': ['checks/**', 'prompts/**', 'workflow.json', 'agents.json'],
             'steps': [
                 {
                     'id': 'step1',
@@ -104,10 +154,32 @@ class Harness:
         }
         (self.root / 'workflow.json').write_text(json.dumps(workflow or default_wf, indent=2), encoding='utf-8')
 
+        default_agents = {
+            'agents': {
+                'stdin_file': {
+                    'command': ['stub-agent', '--name', 'stdin_file', '-C', '{workdir}', '-o', '{message_file}'],
+                },
+                'stdin_stdout': {
+                    'command': ['stub-agent', '--name', 'stdin_stdout', '--stdout'],
+                    'cwd': '{workdir}',
+                },
+                'arg_stdout': {
+                    'command': ['stub-agent', '--name', 'arg_stdout', '--prompt-arg', '{prompt}', '--stdout'],
+                    'cwd': '{workdir}',
+                },
+                'file_stdout': {
+                    'command': ['stub-agent', '--name', 'file_stdout', '--prompt-file', '{prompt_file}', '--stdout'],
+                    'cwd': '{workdir}',
+                },
+            },
+            'default_agent': 'stdin_file',
+        }
+        (self.root / 'agents.json').write_text(json.dumps(agents or default_agents, indent=2), encoding='utf-8')
+
         self.bin.mkdir()
-        codex = self.bin / 'codex'
-        codex.write_text(STUB.format(python=sys.executable), encoding='utf-8')
-        codex.chmod(0o755)
+        stub = self.bin / 'stub-agent'
+        stub.write_text(STUB.format(python=sys.executable), encoding='utf-8')
+        stub.chmod(0o755)
 
         self.git('init', '-q')
         self.git('config', 'user.name', 'test')
@@ -151,13 +223,16 @@ class Harness:
     def runner(self, **options):
         if not options.get('resume') and 'params' not in options:
             options['params'] = ['item=alpha']
-        options.setdefault('codex', str(self.bin / 'codex'))
         options.setdefault('out', lambda _: None)
         return ralph.Runner(self.root, **options)
 
     def run(self, **options):
         with patch.dict(os.environ, self.env()):
             return self.runner(**options).run()
+
+    def dry_run(self, **options):
+        with patch.dict(os.environ, self.env()):
+            return self.runner(**options).dry_run()
 
     def state(self):
         return json.loads((self.root / '.ralph/state.json').read_text(encoding='utf-8'))
@@ -179,6 +254,7 @@ class ExternalCheckTests(unittest.TestCase):
             self.assertEqual(state['passes'], 2)
             self.assertEqual(state['step_index'], 2)
             self.assertIsNone(state['step_id'])
+            self.assertEqual(state['agent'], 'stdin_file')
             self.assertEqual(len(h.calls()), 2)
 
     def test_agent_claim_never_overrides_failing_check(self):
@@ -232,6 +308,96 @@ class ExternalCheckTests(unittest.TestCase):
             state = h.run(limit=2)
             self.assertEqual(state['stop_reason'], 'limit')
             self.assertEqual(state['passes'], 2)
+
+
+class AgentSelectionAndInvocationTests(unittest.TestCase):
+    def test_four_invocation_modes_deliver_prompt_and_capture_final_message(self):
+        modes = [
+            ('stdin_file', 'stdin'),
+            ('stdin_stdout', 'stdin'),
+            ('arg_stdout', 'arg'),
+            ('file_stdout', 'file'),
+        ]
+        for agent_name, expected_mode in modes:
+            with self.subTest(agent=agent_name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    msg1 = f'Finished step 1 via {agent_name}.\n'
+                    msg2 = f'Finished step 2 via {agent_name}.\n'
+                    h = Harness(tmp, actions=[
+                        {'write': {'out/alpha/one.json': {'ok': True}}, 'message': msg1},
+                        {'write': {'out/alpha/two.json': {'ok': True}}, 'message': msg2},
+                    ])
+                    state = h.run(agent=agent_name)
+                    self.assertEqual(state['stop_reason'], 'complete')
+                    self.assertEqual(state['agent'], agent_name)
+
+                    calls = h.calls()
+                    self.assertEqual(len(calls), 2)
+                    for idx, call in enumerate(calls, start=1):
+                        self.assertEqual(call['agent'], agent_name)
+                        self.assertEqual(Path(call['cwd']).resolve(), h.root.resolve())
+                        self.assertEqual(call['prompt_mode'], expected_mode)
+                        self.assertIn(f'Step step{idx}', call['prompt'])
+                        self.assertIn(f'out/alpha/{"one" if idx == 1 else "two"}.json', call['prompt'])
+                        if expected_mode in ('arg', 'file'):
+                            self.assertEqual(call['stdin'], '')
+                        else:
+                            self.assertEqual(call['stdin'], call['prompt'])
+                        if '-o' in call['args']:
+                            temp_msg = Path(call['args'][call['args'].index('-o') + 1])
+                            self.assertFalse(temp_msg.exists(), 'Temporary message_file must be cleaned up')
+                        if '--prompt-file' in call['args']:
+                            temp_prompt = Path(call['args'][call['args'].index('--prompt-file') + 1])
+                            self.assertFalse(temp_prompt.exists(), 'Temporary prompt_file must be cleaned up')
+
+                    self.assertEqual(
+                        (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8'),
+                        msg1,
+                    )
+                    self.assertEqual(
+                        (h.root / '.ralph/runs/run-001/pass-02.md').read_text(encoding='utf-8'),
+                        msg2,
+                    )
+
+    def test_stdout_agent_falls_back_to_stderr_when_stdout_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(tmp, actions=[
+                {
+                    'write': {'out/alpha/one.json': {'ok': True}},
+                    'message': '',
+                    'stderr': 'diagnostic warning from agent\n',
+                    'exit': 0,
+                },
+            ])
+            state = h.run(agent='stdin_stdout', limit=1)
+            self.assertEqual(state['step_index'], 1)
+            saved_msg = (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8')
+            self.assertIn('No final message (agent exited 0).', saved_msg)
+            self.assertIn('diagnostic warning from agent', saved_msg)
+
+    def test_unknown_agent_and_missing_executable_fail_before_branch_creation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(tmp)
+            initial_branch = h.git('branch', '--show-current').strip()
+
+            with self.assertRaisesRegex(ralph.Stop, r"Unknown agent 'nonexistent'.*stdin_file"):
+                h.run(agent='nonexistent')
+            self.assertEqual(h.git('branch', '--show-current').strip(), initial_branch)
+            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+            self.assertEqual(h.calls(), [])
+
+            broken_agents = Path(tmp) / 'broken-agents.json'
+            broken_agents.write_text(json.dumps({
+                'agents': {
+                    'ghost': {'command': ['missing-binary-for-ralph-test']},
+                },
+                'default_agent': 'ghost',
+            }), encoding='utf-8')
+
+            with self.assertRaisesRegex(ralph.Stop, 'executable not found'):
+                h.run(agents=str(broken_agents))
+            self.assertEqual(h.git('branch', '--show-current').strip(), initial_branch)
+            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
 
 
 class PathEnforcementTests(unittest.TestCase):
@@ -368,12 +534,14 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 self.assertEqual(
                     set(snap.keys()),
                     {
-                        'run_id', 'workflow', 'params', 'branch', 'step_index', 'step_id',
+                        'run_id', 'workflow', 'params', 'agent', 'branch', 'step_index', 'step_id',
                         'passes', 'findings', 'failure', 'stop_reason', 'finished',
                     },
                 )
-                self.assertEqual((snap['run_id'], snap['passes'], snap['step_index'], snap['finished']),
-                                 ('run-001', 1, 0, False))
+                self.assertEqual(
+                    (snap['run_id'], snap['agent'], snap['passes'], snap['step_index'], snap['finished']),
+                    ('run-001', 'stdin_file', 1, 0, False),
+                )
                 r.one_pass()
                 r.one_pass()
 
@@ -390,6 +558,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertEqual(len(lines), 3)
             for line, commit in zip(lines, commits):
                 parent = commit.split()[1]
+                self.assertIn(' · agent stdin_file · ', line)
                 self.assertIn('base ' + parent[:12], line)
             self.assertIn('check exit 1', lines[0])
             self.assertIn('check exit 0 · failure none', lines[1])
@@ -415,11 +584,14 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 {'write': {'out/alpha/two.json': {'ok': True}}},
             ])
             with patch.dict(os.environ, h.env()):
-                r = h.runner(limit=5)
+                r = h.runner(agent='arg_stdout', limit=5)
                 r.start()
                 r.one_pass()
             first = h.state()
-            self.assertEqual((first['stop_reason'], first['step_id'], first['finished']), (None, 'step2', False))
+            self.assertEqual(
+                (first['stop_reason'], first['step_id'], first['finished'], first['agent']),
+                (None, 'step2', False, 'arg_stdout'),
+            )
 
             with self.assertRaisesRegex(ralph.Stop, 'Unfinished run run-001 at step step2'):
                 h.run()
@@ -430,8 +602,9 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             with self.assertRaisesRegex(ralph.Stop, 'Conflicting --workflow'):
                 h.run(resume=True, workflow='other.json')
 
-            dry_resumed = h.runner(resume=True).dry_run()
+            dry_resumed = h.dry_run(resume=True)
             self.assertIn('Run run-001 · branch ralph/run-001', dry_resumed)
+            self.assertIn('Agent: arg_stdout', dry_resumed)
             self.assertIn('Parameters: item=alpha', dry_resumed)
 
             calls_before = len(h.calls())
@@ -439,20 +612,124 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 h.run(resume=True, limit=1)
             self.assertEqual(len(h.calls()), calls_before)
 
+            # Resuming without --agent reuses the agent saved in state.json.
             resumed = h.run(resume=True, limit=3)
             self.assertEqual(resumed['stop_reason'], 'complete')
             self.assertEqual(resumed['passes'], 2)
+            self.assertEqual(resumed['agent'], 'arg_stdout')
             self.assertEqual(resumed['params'], {'item': 'alpha'})
+            self.assertEqual([c['agent'] for c in h.calls()], ['arg_stdout', 'arg_stdout'])
+
+    def test_cross_agent_resume_after_limit_skips_completed_step_and_logs_both_agents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(tmp, actions=[
+                {'write': {'out/alpha/one.json': {'ok': True}}, 'message': 'Agent A step 1.\n'},
+                {'write': {'out/alpha/two.json': {'ok': True}}, 'message': 'Agent B step 2.\n'},
+            ])
+            first = h.run(agent='stdin_file', limit=1)
+            self.assertEqual(first['stop_reason'], 'limit')
+            self.assertTrue(first['finished'])
+            self.assertEqual(first['step_index'], 1)
+            self.assertEqual(first['step_id'], 'step2')
+            self.assertEqual(first['passes'], 1)
+            self.assertEqual(first['agent'], 'stdin_file')
+
+            resumed = h.run(resume=True, agent='arg_stdout', limit=3)
+            self.assertEqual(resumed['stop_reason'], 'complete')
+            self.assertTrue(resumed['finished'])
+            self.assertEqual(resumed['passes'], 2)
+            self.assertEqual(resumed['agent'], 'arg_stdout')
+
+            calls = h.calls()
+            self.assertEqual([c['agent'] for c in calls], ['stdin_file', 'arg_stdout'])
+            self.assertIn('Step step1', calls[0]['prompt'])
+            self.assertIn('Step step2', calls[1]['prompt'])
+
+            progress_lines = (h.root / '.ralph/progress.md').read_text(encoding='utf-8').splitlines()
+            self.assertEqual(len(progress_lines), 2)
+            self.assertIn(' · agent stdin_file · step step1 · pass 1 · ', progress_lines[0])
+            self.assertIn(' · agent arg_stdout · step step2 · pass 2 · ', progress_lines[1])
+
+            with self.assertRaisesRegex(ralph.Stop, 'already complete'):
+                h.run(resume=True, agent='stdin_stdout', limit=5)
+            with self.assertRaisesRegex(ralph.Stop, 'already complete'):
+                h.dry_run(resume=True, agent='stdin_stdout')
+
+    def test_cross_agent_resume_after_repeated_failure_clears_failure_and_keeps_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(
+                tmp,
+                actions=[
+                    {'write': {'out/alpha/one.json': {'ok': False, 'error': 'missing count'}}},
+                    {'write': {'out/alpha/one.json': {'ok': False, 'error': 'still missing count'}}},
+                    {'write': {'out/alpha/one.json': {'ok': True}}},
+                    {'write': {'out/alpha/two.json': {'ok': True}}},
+                ],
+            )
+            stopped = h.run(agent='stdin_file', limit=5)
+            self.assertTrue(stopped['stop_reason'].startswith('repeated '))
+            self.assertEqual(stopped['passes'], 2)
+            self.assertEqual(stopped['step_index'], 0)
+
+            resumed = h.run(resume=True, agent='file_stdout', limit=6)
+            self.assertEqual(resumed['stop_reason'], 'complete')
+            self.assertEqual(resumed['passes'], 4)
+            self.assertEqual(resumed['agent'], 'file_stdout')
+
+            calls = h.calls()
+            self.assertEqual([c['agent'] for c in calls], ['stdin_file', 'stdin_file', 'file_stdout', 'file_stdout'])
+            self.assertIn('still missing count', calls[2]['prompt'])
+
+    def test_resume_after_blocked_refuses_until_blocked_json_removed_and_stopped_run_allows_fresh_run(self):
+        blocker = {
+            'owner': 'step1',
+            'reason': 'Need upstream decision',
+            'evidence': ['Checked prompts/step1.md'],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(tmp, actions=[
+                {'write': {'blocked.json': blocker}},
+                {'write': {'out/alpha/one.json': {'ok': True}}},
+                {'write': {'out/alpha/two.json': {'ok': True}}},
+                {'write': {'out/alpha/one.json': {'ok': True}}},
+                {'write': {'out/alpha/two.json': {'ok': True}}},
+            ])
+            blocked_state = h.run(agent='stdin_file', limit=5)
+            self.assertEqual(blocked_state['stop_reason'], 'blocked')
+            self.assertTrue(blocked_state['finished'])
+
+            with self.assertRaisesRegex(ralph.Stop, 'remove blocked.json'):
+                h.run(resume=True, agent='stdin_stdout', limit=5)
+            self.assertEqual(len(h.calls()), 1)
+
+            h.git('rm', '-q', 'blocked.json')
+            h.git('commit', '-q', '-m', 'resolve blocker')
+
+            resumed = h.run(resume=True, agent='stdin_stdout', limit=5)
+            self.assertEqual(resumed['stop_reason'], 'complete')
+            self.assertEqual(resumed['run_id'], 'run-001')
+            self.assertEqual(resumed['passes'], 3)
+            self.assertEqual(resumed['agent'], 'stdin_stdout')
+
+            # Starting WITHOUT --resume after a finished run creates run-002.
+            fresh = h.run(agent='arg_stdout', limit=5)
+            self.assertEqual(fresh['run_id'], 'run-002')
+            self.assertEqual(fresh['stop_reason'], 'complete')
+            self.assertEqual(fresh['agent'], 'arg_stdout')
 
 
 class DryRunAndCliTests(unittest.TestCase):
-    def test_dry_run_previews_resolved_steps_and_changes_nothing(self):
+    def test_dry_run_previews_agent_command_template_and_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = Harness(tmp)
-            preview = h.runner().dry_run()
+            preview = h.dry_run(agent='arg_stdout')
             self.assertIn('Run run-001 · branch ralph/run-001 · workflow workflow.json', preview)
+            self.assertIn(
+                'Agent: arg_stdout · command: stub-agent --name arg_stdout --prompt-arg {prompt} --stdout',
+                preview,
+            )
             self.assertIn('Pass limit: 20', preview)
-            self.assertIn('Protected: checks/**, prompts/**, workflow.json, .ralph/**, .ralph', preview)
+            self.assertIn('Protected: checks/**, prompts/**, workflow.json, agents.json, .ralph/**, .ralph', preview)
             self.assertIn('Step 1: step1', preview)
             self.assertIn('writes: out/alpha/*.json', preview)
             self.assertIn('out/alpha/two.json', preview)
@@ -461,7 +738,10 @@ class DryRunAndCliTests(unittest.TestCase):
             branches = h.git('branch', '--format=%(refname:short)').split()
             self.assertEqual(len(branches), 1)
 
-    def test_cli_wrapper_runs_in_external_target_repository(self):
+            with self.assertRaisesRegex(ralph.Stop, "Unknown agent 'bogus'"):
+                h.dry_run(agent='bogus')
+
+    def test_cli_wrapper_runs_and_resumes_across_agents_in_external_target_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = Harness(tmp, actions=[
                 {'write': {'out/beta/one.json': {'ok': True}}, 'message': 'Done 1.\n'},
@@ -470,13 +750,14 @@ class DryRunAndCliTests(unittest.TestCase):
             env = dict(os.environ, **h.env())
 
             dry = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--param', 'item=beta', '--dry-run'],
+                ['bash', str(TOOLS_RALPH), '--param', 'item=beta', '--agent', 'file_stdout', '--dry-run'],
                 cwd=h.root,
                 env=env,
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn('Agent: file_stdout · command: stub-agent --name file_stdout --prompt-file {prompt_file} --stdout', dry.stdout)
             self.assertIn('out/beta/one.json', dry.stdout)
 
             bad = subprocess.run(
@@ -489,40 +770,60 @@ class DryRunAndCliTests(unittest.TestCase):
             self.assertEqual(bad.returncode, 1)
             self.assertIn('Missing required parameter', bad.stderr)
 
-            real = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--param', 'item=beta'],
+            part1 = subprocess.run(
+                ['bash', str(TOOLS_RALPH), '--param', 'item=beta', '--agent', 'stdin_file', '--limit', '1'],
                 cwd=h.root,
                 env=env,
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(real.returncode, 0, real.stderr)
+            self.assertEqual(part1.returncode, 1)
+            self.assertEqual(h.state()['stop_reason'], 'limit')
+
+            part2 = subprocess.run(
+                ['bash', str(TOOLS_RALPH), '--resume', '--agent', 'stdin_stdout', '--limit', '3'],
+                cwd=h.root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(part2.returncode, 0, part2.stderr)
             self.assertEqual(h.state()['stop_reason'], 'complete')
+            self.assertEqual(h.state()['agent'], 'stdin_stdout')
             self.assertFalse((REPO_ROOT / '.ralph').exists())
 
     def test_example_workflow_dry_run_standalone_and_in_fresh_repo(self):
         example_dir = REPO_ROOT / 'examples/two-step'
-        dry = subprocess.run(
-            ['bash', str(TOOLS_RALPH), '--param', 'item=lantern', '--dry-run'],
-            cwd=example_dir,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(dry.returncode, 0, dry.stderr)
-        self.assertIn('Protected: checks/**, prompts/**, workflow.json, .ralph/**, .ralph', dry.stdout)
-        self.assertIn('Step 1: spec', dry.stdout)
-        self.assertIn('Step 2: summary', dry.stdout)
-        self.assertIn('out/lantern/spec.json', dry.stdout)
-        self.assertIn('out/lantern/summary.md', dry.stdout)
-
         with tempfile.TemporaryDirectory() as tmp:
-            import shutil
+            bin_dir = Path(tmp) / 'bin'
+            bin_dir.mkdir()
+            fake_codex = bin_dir / 'codex'
+            fake_codex.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            fake_codex.chmod(0o755)
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ.get('PATH', '')}")
+
+            dry = subprocess.run(
+                ['bash', str(TOOLS_RALPH), '--param', 'item=lantern', '--dry-run'],
+                cwd=example_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn('Agent: codex · command: codex exec -C {workdir}', dry.stdout)
+            self.assertIn('Protected: checks/**, prompts/**, workflow.json, .ralph/**, .ralph', dry.stdout)
+            self.assertIn('Step 1: spec', dry.stdout)
+            self.assertIn('Step 2: summary', dry.stdout)
+            self.assertIn('out/lantern/spec.json', dry.stdout)
+            self.assertIn('out/lantern/summary.md', dry.stdout)
+
             target_repo = Path(tmp) / 'fresh-repo'
             shutil.copytree(example_dir, target_repo)
             subprocess.run(['git', '-C', str(target_repo), 'init', '-q'], check=True)
             copied_dry = subprocess.run(
                 ['bash', str(TOOLS_RALPH), '--param', 'item=lantern', '--dry-run'],
                 cwd=target_repo,
+                env=env,
                 capture_output=True,
                 text=True,
             )
