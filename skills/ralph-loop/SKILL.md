@@ -1,0 +1,42 @@
+---
+name: ralph-loop
+description: Use when executing one pass of an external tools/ralph workflow run to complete the active step named in the prompt.
+---
+
+# One Ralph pass
+
+The project owner starts or resumes an external workflow run with `tools/ralph`. The runner launches each pass as a fresh session, runs the step's external check command afterward, and decides whether to retry, advance, or halt. Do not loop on your own, count passes, switch git branches, or create git commits.
+
+## Inputs
+
+Read the rendered prompt for this pass:
+
+- Active step identifier and resolved workflow parameters
+- Step instructions
+- Declared writable path globs (`writes`), common blocker path (`blocked.json`), and protected path globs (`protected` plus `.ralph/**`)
+- Any findings from the previous attempt
+- The external `check` command for the active step
+
+## Steps
+
+1. Complete only the active step named in the prompt. Leave outputs belonging to other steps untouched.
+2. Edit only files matching the active step's declared `writes` globs (or repo-root `blocked.json` when blocked). Never modify any `protected` path or `.ralph/**`.
+3. Run the step's `check` command from the repository root and resolve every finding it reports for this step. Never weaken or bypass a check.
+4. If required input is missing or a decision requires the project owner, write `blocked.json` at the repository root as a JSON object with non-empty string `owner`, non-empty string `reason`, and a non-empty list of strings `evidence` describing what you verified.
+5. Stop and return a concise final message summarizing what changed and the latest check result.
+
+Edits outside the declared `writes` globs are reverted and fail the pass. Any edit to `protected` paths or `.ralph/**` immediately halts the run.
+
+## Output
+
+- The active step's declared output files (or repo-root `blocked.json` if blocked)
+- A concise final message naming the files changed and the outcome of running the `check` command
+
+## Example
+
+- Valid final message: "Wrote `out/lantern/spec.json` and fixed the missing `summary` field. Running `python3 checks/check_spec.py out/lantern/spec.json lantern` exited 0."
+- Rejected final message: "Everything looks good and passes." The runner ignores self-reported claims and executes the `check` command itself.
+
+## Done
+
+The active step's `check` command exits `0` from the repository root with only declared `writes` modified, or repo-root `blocked.json` records why the step cannot proceed.
