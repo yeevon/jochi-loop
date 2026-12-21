@@ -51,3 +51,9 @@ As a project owner, I want to choose which coding agent runs a workflow from the
 | [STORY-016 · Move and rewrite `skills/ralph-loop/SKILL.md` to be agent-agnostic](stories/STORY-016.md) | None |
 | [STORY-017 · Add standalone tests for multi-agent execution and cross-agent resume](stories/STORY-017.md) | STORY-015, STORY-016 |
 | [STORY-018 · Prove Feature 02 on a real cross-agent resume run](stories/STORY-018.md) | STORY-017 |
+
+## Bugs
+
+| Bug | Severity | Status |
+| --- | --- | --- |
+| [BUG-005 · Agent `cwd` allows non-directory placeholders (`{prompt}`, `{prompt_file}`, `{message_file}`)](bugs/BUG-005.md) | Low | Fixed |

@@ -93,7 +93,10 @@ def load_agents(root, spec=None):
                 raise Stop(f"Agent {name!r} 'cwd' must be a non-empty string")
         else:
             cwd = '{workdir}'
-        extract_placeholders(cwd, context=f"agent {name!r} 'cwd'")
+        cwd_placeholders = extract_placeholders(cwd, context=f"agent {name!r} 'cwd'")
+        if cwd_placeholders - {'workdir'}:
+            bad = ', '.join(sorted(cwd_placeholders - {'workdir'}))
+            raise Stop(f"Agent {name!r} 'cwd' cannot use placeholder(s): {bad}")
 
         agents[name] = {
             'command': command,
