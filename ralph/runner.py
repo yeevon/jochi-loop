@@ -19,11 +19,13 @@ from ralph.workflow import (
     normalize_workflow_ref,
     parse_params,
     resolve_workflow,
+    substitute_known,
 )
 
 
 RUNNER_PROTECTED = ('.ralph/**', '.ralph')
 COMMON_WRITES = ('blocked.json',)
+PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 
 
 def failure_id(findings):
@@ -36,13 +38,21 @@ def failure_id(findings):
 
 
 class Runner:
-    def __init__(self, root, *, codex='codex', limit=20, resume=False, timeout=3600, out=print):
+    def __init__(self, root, *, workflow=None, params=None, codex='codex', limit=None,
+                 resume=False, timeout=3600, out=print):
         self.root = Path(root).resolve()
+        self.workflow_arg = workflow
+        self.params_arg = params
         self.codex = codex
-        self.limit = limit
+        if limit is not None and limit < 1:
+            raise Stop('Pass limit must be at least 1')
+        self.limit = 20 if limit is None else limit
         self.resume = resume
         self.timeout = timeout
         self.out = out
+        self.workflow_ref = None
+        self.workflow = None
+        self.state = None
 
     def invoke(self, text, label):
         """One fresh, non-resumed Codex session. Its final message is kept for the record only."""
@@ -253,4 +263,29 @@ class Runner:
                 'reason': 'Wrote outside writable paths: ' + ', '.join(outside),
             })
         return None
+
+
+    def prompt(self, step, findings):
+        params = self.workflow['params']
+        params_block = '\n'.join(f'- {k}: {v}' for k, v in params.items()) if params else 'None.'
+        raw_instructions = (self.root / step['prompt']).read_text(encoding='utf-8').strip()
+        instructions = substitute_known(raw_instructions, params)
+        listed_lines = []
+        for item in findings:
+            if item.get('check'):
+                listed_lines.append(f"- {item['owner']} · {item['check']} · {item['reason']}")
+            else:
+                listed_lines.append(f"- {item['owner']} · {item['reason']}")
+        listed = '\n'.join(listed_lines) or 'None.'
+        values = {
+            'step_id': step['id'],
+            'parameters': params_block,
+            'prompt_path': step['prompt'],
+            'instructions': instructions,
+            'writes': ', '.join(step['writes']),
+            'protected': ', '.join(self.protected_globs()),
+            'findings': listed,
+            'check': step['check'],
+        }
+        return PROMPT_TEMPLATE.read_text(encoding='utf-8').format_map(values)
 

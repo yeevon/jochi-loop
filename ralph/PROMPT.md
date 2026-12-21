@@ -1,11 +1,29 @@
-# Ralph pass · Day {day} {revision} · stage {stage} {stage_name}
+# Ralph pass · Step {step_id}
 
-You are one pass of an external loop. Complete stage {stage} only, run its check and stop. The runner decides whether to retry or advance. Do not count passes, choose a revision, commit or edit anything outside the writable paths below.
+You are one fresh pass of an external workflow loop. Complete step `{step_id}` only, run its check command, and stop. The runner decides whether to retry or advance. Do not count passes, commit changes, or edit files outside the writable paths below.
 
-## Task
+## Parameters
 
-{task}
+{parameters}
 
-## Finish
+## Step instructions ({prompt_path})
 
-Run `{check}` and fix every finding it prints that your roles own. If the source is incomplete or a decision needs the project owner, write {folder}/blocked.json with owner, reason and evidence listing what you checked, then stop.
+{instructions}
+
+## Paths
+
+- Writable paths: {writes}
+- Common blocker path: `blocked.json`
+- Protected paths: {protected}
+
+Edits outside the writable paths are reverted and fail the pass. Modifying any protected path or `.ralph/**` immediately halts the run.
+
+## Previous findings
+
+{findings}
+
+## Verification and blockers
+
+Run `{check}` from the repository root and fix every finding it reports for this step.
+
+If the step cannot proceed because required input is missing or a decision requires the project owner, write `blocked.json` at the repository root with non-empty string `owner`, non-empty string `reason`, and a non-empty list of strings `evidence` describing what you checked, then stop.

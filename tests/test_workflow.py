@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from ralph import runner as ralph_runner
 from ralph import workflow as wf
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -166,6 +167,52 @@ class GlobMatchingTests(unittest.TestCase):
         self.assertTrue(wf.match_path('a/x/y/b.json', 'a/**/b.json'))
         self.assertFalse(wf.match_path('ax/b.json', 'a/**/b.json'))
 
+
+class PromptRenderingTests(unittest.TestCase):
+    def test_prompt_renders_self_contained_with_and_without_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prompts').mkdir()
+            (root / 'prompts/extract.md').write_text(
+                'Write clean data for {item} into out/{item}.json.\n',
+                encoding='utf-8',
+            )
+            (root / 'workflow.json').write_text(json.dumps({
+                'parameters': ['item'],
+                'protected': ['checks/**', 'workflow.json'],
+                'steps': [{
+                    'id': 'extract',
+                    'prompt': 'prompts/extract.md',
+                    'writes': ['out/{item}.json'],
+                    'check': 'python3 checks/verify.py out/{item}.json',
+                }],
+            }), encoding='utf-8')
+
+            runner = ralph_runner.Runner(root, params=['item=apple'], out=lambda _: None)
+            _, runner.workflow = runner._prepare_config(None)
+            step = runner.workflow['steps'][0]
+
+            first_prompt = runner.prompt(step, [])
+            self.assertNotIn('{', first_prompt)
+            self.assertNotIn('}', first_prompt)
+            self.assertIn('Step extract', first_prompt)
+            self.assertIn('- item: apple', first_prompt)
+            self.assertIn('prompts/extract.md', first_prompt)
+            self.assertIn('Write clean data for apple into out/apple.json.', first_prompt)
+            self.assertIn('out/apple.json', first_prompt)
+            self.assertIn('python3 checks/verify.py out/apple.json', first_prompt)
+            self.assertIn('blocked.json', first_prompt)
+            self.assertIn('None.', first_prompt)
+            for term in ('revision', 'preflight', '.agents/skills', 'evaluation/'):
+                self.assertNotIn(term, first_prompt)
+
+            retry_prompt = runner.prompt(step, [
+                {'owner': 'extract', 'check': 'schema', 'reason': 'Missing count field'},
+                {'owner': 'extract', 'reason': 'Empty title'},
+            ])
+            self.assertNotIn('{', retry_prompt)
+            self.assertIn('- extract · schema · Missing count field', retry_prompt)
+            self.assertIn('- extract · Empty title', retry_prompt)
 
 
 if __name__ == '__main__':

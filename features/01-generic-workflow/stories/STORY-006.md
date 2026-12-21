@@ -1,6 +1,6 @@
 # STORY-006 · Render a neutral, self-contained step prompt
 
-**Proposed** · Depends on: [STORY-003](STORY-003.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-003](STORY-003.md) · [Feature 01](../FEATURE.md)
 
 Replace the story-specific `ralph/PROMPT.md` with a domain-neutral prompt template so every fresh agent session receives everything it needs to complete the active step.
 
