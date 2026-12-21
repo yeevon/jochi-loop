@@ -542,25 +542,57 @@ class Runner:
             for part in entry['command']
         )
 
+    def _validate_resumable(self, previous):
+        if not previous:
+            raise Stop('No unfinished run to resume')
+        if previous.get('stop_reason') == 'complete':
+            raise Stop(f"Run {previous.get('run_id')} is already complete")
+        wf_ref, resolved = self._prepare_config(previous)
+        if previous.get('step_index', -1) < 0 or previous['step_index'] >= len(resolved['steps']):
+            raise Stop(f"Invalid step_index {previous.get('step_index')} in {STATE}")
+        if previous.get('stop_reason') == 'blocked' and (self.root / 'blocked.json').exists():
+            raise Stop(
+                f"Run {previous['run_id']} stopped on blocked.json; "
+                'resolve the blocker and remove blocked.json before resuming'
+            )
+        agents_cfg, agent_name, agent_entry = self._prepare_agent(previous)
+        return wf_ref, resolved, agents_cfg, agent_name, agent_entry
+
     def start(self):
         if self.changed():
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
         previous = self.load_state()
-        if previous and not previous.get('finished'):
-            if not self.resume:
+        if self.resume:
+            wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
+            if previous.get('passes', 0) >= self.limit:
                 raise Stop(
-                    f"Unfinished run {previous['run_id']} at step {previous['step_id']}. Use --resume."
+                    f"Run {previous['run_id']} already reached pass limit "
+                    f"({previous['passes']} >= {self.limit})"
                 )
-            self.workflow_ref, self.workflow = self._prepare_config(previous)
-            if previous.get('step_index', -1) < 0 or previous['step_index'] >= len(self.workflow['steps']):
-                raise Stop(f"Invalid step_index {previous.get('step_index')} in {STATE}")
-            self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(previous)
             self.git('switch', '-q', previous['branch'])
-            previous['agent'] = self.agent_name
+            if previous.get('stop_reason') == 'blocked' and (self.root / 'blocked.json').exists():
+                raise Stop(
+                    f"Run {previous['run_id']} stopped on blocked.json; "
+                    'resolve the blocker and remove blocked.json before resuming'
+                )
+            self.workflow_ref = wf_ref
+            self.workflow = resolved
+            self.agents_config = agents_cfg
+            self.agent_name = agent_name
+            self.agent_entry = agent_entry
+            prev_stop = previous.get('stop_reason')
+            if isinstance(prev_stop, str) and prev_stop.startswith('repeated '):
+                previous['failure'] = None
+            previous['stop_reason'] = None
+            previous['finished'] = False
+            previous['agent'] = agent_name
             self.state = previous
             return
-        if self.resume:
-            raise Stop('No unfinished run to resume')
+
+        if previous and not previous.get('finished'):
+            raise Stop(
+                f"Unfinished run {previous['run_id']} at step {previous['step_id']}. Use --resume."
+            )
 
         self.workflow_ref, self.workflow = self._prepare_config(None)
         self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(None)
@@ -602,10 +634,7 @@ class Runner:
     def dry_run(self):
         previous = self.load_state()
         if self.resume:
-            if not previous or previous.get('finished'):
-                raise Stop('No unfinished run to resume')
-            wf_ref, resolved = self._prepare_config(previous)
-            agents_cfg, agent_name, agent_entry = self._prepare_agent(previous)
+            wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
             run_id = previous['run_id']
             branch = previous['branch']
         else:
@@ -646,7 +675,7 @@ def main(argv=None):
                         help='Agent name from agents.json (default: configured default_agent)')
     parser.add_argument('--agents', metavar='PATH',
                         help='Path to agents.json (default: <repo>/agents.json or bundled ralph/agents.json)')
-    parser.add_argument('--resume', action='store_true', help='Resume an unfinished run')
+    parser.add_argument('--resume', action='store_true', help='Resume an incomplete run')
     parser.add_argument('--dry-run', action='store_true', help='Validate and preview resolved workflow')
     parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
     parser.add_argument('--timeout', type=int, default=3600, help='Per-pass and check timeout in seconds')
