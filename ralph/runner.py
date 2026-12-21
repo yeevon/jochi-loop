@@ -491,6 +491,36 @@ class Runner:
         )
         return self.state
 
+    def dry_run(self):
+        previous = self.load_state()
+        if self.resume:
+            if not previous or previous.get('finished'):
+                raise Stop('No unfinished run to resume')
+            wf_ref, resolved = self._prepare_config(previous)
+            run_id = previous['run_id']
+            branch = previous['branch']
+        else:
+            wf_ref, resolved = self._prepare_config(None)
+            run_id = self.next_run_id()
+            branch = f'ralph/{run_id}'
+
+        self.workflow_ref = wf_ref
+        self.workflow = resolved
+        lines = [
+            f'Run {run_id} · branch {branch} · workflow {wf_ref}',
+            f'Pass limit: {self.limit}',
+            'Protected: ' + ', '.join(self.protected_globs()),
+        ]
+        if resolved['params']:
+            params_str = ', '.join(f'{k}={v}' for k, v in resolved['params'].items())
+            lines.append(f'Parameters: {params_str}')
+        for idx, step in enumerate(resolved['steps']):
+            lines.append(f"Step {idx + 1}: {step['id']}")
+            lines.append(f"  prompt: {step['prompt']}")
+            lines.append('  writes: ' + ', '.join(step['writes']))
+            lines.append(f"  check: {step['check']}")
+        return '\n'.join(lines)
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -498,6 +528,7 @@ def main(argv=None):
     parser.add_argument('--param', action='append', default=[], metavar='KEY=VALUE',
                         help='Named workflow parameter (repeatable)')
     parser.add_argument('--resume', action='store_true', help='Resume an unfinished run')
+    parser.add_argument('--dry-run', action='store_true', help='Validate and preview resolved workflow')
     parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
     parser.add_argument('--timeout', type=int, default=3600, help='Per-pass and check timeout in seconds')
     args = parser.parse_args(argv)
@@ -510,6 +541,9 @@ def main(argv=None):
             resume=args.resume,
             timeout=args.timeout,
         )
+        if args.dry_run:
+            print(runner.dry_run())
+            return 0
         state = runner.run()
     except Stop as exc:
         print('Ralph stopped: ' + str(exc), file=sys.stderr)

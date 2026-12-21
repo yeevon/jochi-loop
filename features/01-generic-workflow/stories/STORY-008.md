@@ -1,6 +1,6 @@
 # STORY-008 · Preview a generic workflow with --dry-run
 
-**Proposed** · Depends on: [STORY-007](STORY-007.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-007](STORY-007.md) · [Feature 01](../FEATURE.md)
 
 Update `--dry-run` so the user can inspect a resolved generic workflow before invoking an agent or modifying git state.
 
