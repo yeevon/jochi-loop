@@ -415,6 +415,11 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertIn('Run run-001 · branch ralph/run-001', dry_resumed)
             self.assertIn('Parameters: item=alpha', dry_resumed)
 
+            calls_before = len(h.calls())
+            with self.assertRaisesRegex(ralph.Stop, 'already reached pass limit'):
+                h.run(resume=True, limit=1)
+            self.assertEqual(len(h.calls()), calls_before)
+
             resumed = h.run(resume=True, limit=3)
             self.assertEqual(resumed['stop_reason'], 'complete')
             self.assertEqual(resumed['passes'], 2)
