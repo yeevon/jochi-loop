@@ -287,7 +287,11 @@ class Runner:
                     capture_output=True,
                 )
             except FileNotFoundError as exc:
-                raise Stop(f'Agent executable not found for {self.agent_name!r}: {exc}') from exc
+                if not Path(cwd).is_dir():
+                    raise Stop(
+                        f"Agent {self.agent_name!r} working directory 'cwd' not found: {cwd}"
+                    ) from exc
+                raise Stop(f'Agent executable not found for {self.agent_name!r}: {command[0]}') from exc
             except subprocess.TimeoutExpired as exc:
                 self.out(f'{label} timed out after {self.timeout}s')
                 if uses_message_file:

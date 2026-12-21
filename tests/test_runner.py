@@ -399,6 +399,49 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
             self.assertEqual(h.git('branch', '--show-current').strip(), initial_branch)
             self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
 
+    def test_missing_cwd_rejected_before_branch_creation_and_relative_command_runs_in_subdir_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(tmp, actions=[
+                {'write': {'out/alpha/one.json': {'ok': True}}, 'message': 'Subdir pass 1.\n'},
+                {'write': {'out/alpha/two.json': {'ok': True}}, 'message': 'Subdir pass 2.\n'},
+            ])
+            (h.root / 'bin').mkdir()
+            rel_stub = h.root / 'bin/stub-agent'
+            rel_stub.write_text(STUB.format(python=sys.executable), encoding='utf-8')
+            rel_stub.chmod(0o755)
+            h.git('add', 'bin/stub-agent')
+            h.git('commit', '-q', '-m', 'add repo-relative stub agent')
+            initial_branch = h.git('branch', '--show-current').strip()
+
+            custom_agents = Path(tmp) / 'subdir-agents.json'
+            custom_agents.write_text(json.dumps({
+                'agents': {
+                    'rel_sub': {
+                        'command': ['bin/stub-agent', '--name', 'rel_sub', '-C', '{workdir}', '--stdout'],
+                        'cwd': '{workdir}/sub',
+                    },
+                },
+                'default_agent': 'rel_sub',
+            }), encoding='utf-8')
+
+            with self.assertRaisesRegex(ralph.Stop, "working directory 'cwd' not found"):
+                h.run(agents=str(custom_agents))
+            self.assertEqual(h.git('branch', '--show-current').strip(), initial_branch)
+            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+            self.assertEqual(h.calls(), [])
+
+            (h.root / 'sub').mkdir()
+            (h.root / 'sub/.gitkeep').write_text('', encoding='utf-8')
+            h.git('add', 'sub/.gitkeep')
+            h.git('commit', '-q', '-m', 'add agent working subdirectory')
+
+            state = h.run(agents=str(custom_agents))
+            self.assertEqual(state['stop_reason'], 'complete')
+            self.assertEqual(state['passes'], 2)
+            calls = h.calls()
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all(Path(c['cwd']).resolve() == (h.root / 'sub').resolve() for c in calls))
+
 
 class PathEnforcementTests(unittest.TestCase):
     def test_editing_protected_file_reverts_all_and_halts(self):

@@ -57,3 +57,4 @@ As a project owner, I want to choose which coding agent runs a workflow from the
 | Bug | Severity | Status |
 | --- | --- | --- |
 | [BUG-005 · Agent `cwd` allows non-directory placeholders (`{prompt}`, `{prompt_file}`, `{message_file}`)](bugs/BUG-005.md) | Low | Fixed |
+| [BUG-006 · Relative `command[0]` breaks with non-root `cwd`, and missing `cwd` is misreported as missing executable](bugs/BUG-006.md) | Low | Fixed |

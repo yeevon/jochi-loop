@@ -180,6 +180,30 @@ class AgentsConfigTests(unittest.TestCase):
                 ralph_agents.validate_agent_executable(
                     root, 'a', {'command': ['definitely-nonexistent-ralph-binary-xyz'], 'cwd': '{workdir}'},
                 )
+
+            with self.assertRaisesRegex(wf.Stop, "working directory 'cwd' not found or not a directory"):
+                ralph_agents.validate_agent_executable(
+                    root, 'a', {'command': ['{workdir}/bin/my-agent'], 'cwd': '{workdir}/missing-subdir'},
+                )
+
+            with self.assertRaisesRegex(wf.Stop, "working directory 'cwd' not found or not a directory"):
+                ralph_agents.validate_agent_executable(
+                    root, 'a', {'command': ['{workdir}/bin/my-agent'], 'cwd': str(good_bin)},
+                )
+
+            sub_dir = root / 'sub'
+            sub_dir.mkdir()
+            rendered_cmd, rendered_cwd, _ = ralph_agents.render_agent_invocation(
+                {'command': ['bin/my-agent', '--flag'], 'cwd': '{workdir}/sub'},
+                {
+                    'workdir': str(root.resolve()),
+                    'prompt': 'hi',
+                    'prompt_file': '/tmp/p.md',
+                    'message_file': '/tmp/m.md',
+                },
+            )
+            self.assertEqual(rendered_cmd[0], str(good_bin.resolve()))
+            self.assertEqual(rendered_cwd, str(sub_dir.resolve()))
             self.assertTrue(os.access(good_bin, os.X_OK))
 
     def test_workflow_rejects_step_level_agent_field(self):

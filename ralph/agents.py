@@ -120,8 +120,25 @@ def load_agents(root, spec=None):
     }
 
 
+def validate_agent_cwd(root, agent_name, entry):
+    """Verify the selected agent's working directory exists and is a directory before pass 0."""
+    root_path = Path(root).resolve()
+    raw_cwd = substitute(
+        entry['cwd'],
+        ('workdir',),
+        {'workdir': str(root_path)},
+        context=f"agent {agent_name!r} 'cwd'",
+    )
+    candidate = Path(raw_cwd)
+    target = Path(os.path.normpath(str(candidate if candidate.is_absolute() else (root_path / candidate))))
+    if not target.is_dir():
+        raise Stop(f"Agent {agent_name!r} working directory 'cwd' not found or not a directory: {raw_cwd}")
+    return str(target)
+
+
 def validate_agent_executable(root, agent_name, entry):
-    """Verify the selected agent's executable exists and is executable before pass 0."""
+    """Verify the selected agent's working directory and executable before pass 0."""
+    validate_agent_cwd(root, agent_name, entry)
     root_path = Path(root).resolve()
     exe = substitute(
         entry['command'][0],
@@ -131,7 +148,7 @@ def validate_agent_executable(root, agent_name, entry):
     )
     if '/' in exe:
         candidate = Path(exe)
-        target = candidate if candidate.is_absolute() else (root_path / candidate)
+        target = Path(os.path.normpath(str(candidate if candidate.is_absolute() else (root_path / candidate))))
         if not (target.is_file() and os.access(target, os.X_OK)):
             raise Stop(f'Agent {agent_name!r} executable not found or not executable: {exe}')
         return str(target)
@@ -144,12 +161,18 @@ def validate_agent_executable(root, agent_name, entry):
 
 def render_agent_invocation(entry, values):
     """Render command list, cwd, and command placeholder set for one pass invocation."""
+    workdir = Path(values['workdir']).resolve()
     command = []
     cmd_placeholders = set()
     for idx, token in enumerate(entry['command']):
         cmd_placeholders |= extract_placeholders(token, context=f"command[{idx}]")
-        command.append(
-            substitute(token, ALLOWED_PLACEHOLDERS, values, context=f"command[{idx}]")
-        )
-    cwd = substitute(entry['cwd'], ALLOWED_PLACEHOLDERS, values, context='cwd')
+        rendered = substitute(token, ALLOWED_PLACEHOLDERS, values, context=f"command[{idx}]")
+        if idx == 0 and '/' in rendered:
+            candidate = Path(rendered)
+            if not candidate.is_absolute():
+                rendered = os.path.normpath(str(workdir / candidate))
+        command.append(rendered)
+    raw_cwd = substitute(entry['cwd'], ALLOWED_PLACEHOLDERS, values, context='cwd')
+    cwd_candidate = Path(raw_cwd)
+    cwd = os.path.normpath(str(cwd_candidate if cwd_candidate.is_absolute() else (workdir / cwd_candidate)))
     return command, cwd, cmd_placeholders
