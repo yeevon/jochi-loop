@@ -152,6 +152,10 @@ def load_workflow(root, spec='workflow.json'):
         if step_id in seen_ids:
             raise Stop(f'Duplicate step id in workflow: {step_id!r}')
         seen_ids.add(step_id)
+        if 'agent' in raw_step:
+            raise Stop(
+                f"Step {step_id!r} cannot specify 'agent'; select one agent per run via --agent or agents.json"
+            )
 
         prompt = _require_non_empty_str(raw_step.get('prompt'), f"Step {step_id!r} 'prompt'")
         substitute(prompt, parameters, None, context=f"step {step_id!r} 'prompt'")

@@ -1,0 +1,115 @@
+"""Load, validate, and render declarative agents.json configurations."""
+from pathlib import Path
+import re
+import string
+
+from ralph.workflow import Stop, load_json, substitute
+
+BUNDLED_AGENTS = Path(__file__).resolve().parent / 'agents.json'
+ALLOWED_PLACEHOLDERS = ('workdir', 'prompt', 'prompt_file', 'message_file')
+_AGENT_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_-]*$')
+
+
+def extract_placeholders(template, *, context='agents'):
+    """Validate placeholders in template and return the set of placeholder names used."""
+    substitute(template, ALLOWED_PLACEHOLDERS, None, context=context)
+    used = set()
+    for _, field_name, _, _ in string.Formatter().parse(template):
+        if field_name is not None:
+            used.add(field_name)
+    return used
+
+
+def resolve_agents_path(root, spec=None):
+    """Resolve agents config path: explicit --agents -> <target-repo>/agents.json -> bundled ralph/agents.json."""
+    root_path = Path(root).resolve()
+    if spec is not None:
+        if not isinstance(spec, str) or not spec.strip():
+            raise Stop('Agents config path must be a non-empty string')
+        candidate = Path(spec)
+        if candidate.is_absolute():
+            resolved = candidate.resolve()
+        elif (root_path / candidate).is_file():
+            resolved = (root_path / candidate).resolve()
+        elif candidate.is_file():
+            resolved = candidate.resolve()
+        else:
+            resolved = (root_path / candidate).resolve()
+        if not resolved.is_file():
+            raise Stop(f'Agents config file not found: {spec}')
+        return resolved
+
+    repo_local = root_path / 'agents.json'
+    if repo_local.is_file():
+        return repo_local.resolve()
+
+    if not BUNDLED_AGENTS.is_file():
+        raise Stop(f'Bundled agents config file not found: {BUNDLED_AGENTS}')
+    return BUNDLED_AGENTS
+
+
+def load_agents(root, spec=None):
+    """Resolve, load, and schema-validate an agents.json configuration file."""
+    path = resolve_agents_path(root, spec)
+    label = spec if spec is not None else str(path)
+    try:
+        data = load_json(path)
+    except (OSError, ValueError) as exc:
+        raise Stop(f'Invalid agents JSON in {label}: {exc}') from exc
+    if not isinstance(data, dict):
+        raise Stop(f'Agents config {label} must be a JSON object')
+
+    raw_agents = data.get('agents')
+    if not isinstance(raw_agents, dict) or not raw_agents:
+        raise Stop("Agents config 'agents' must be a non-empty object")
+
+    agents = {}
+    for name, raw_entry in raw_agents.items():
+        if not isinstance(name, str) or not _AGENT_NAME.match(name):
+            raise Stop(f'Invalid agent name in agents config: {name!r}')
+        if not isinstance(raw_entry, dict):
+            raise Stop(f"Agent {name!r} entry must be a JSON object")
+
+        raw_cmd = raw_entry.get('command')
+        if not isinstance(raw_cmd, list) or not raw_cmd:
+            raise Stop(f"Agent {name!r} 'command' must be a non-empty list of non-empty strings")
+        command = []
+        for idx, token in enumerate(raw_cmd):
+            if not isinstance(token, str) or not token.strip():
+                raise Stop(f"Agent {name!r} 'command[{idx}]' must be a non-empty string")
+            extract_placeholders(token, context=f"agent {name!r} 'command[{idx}]'")
+            command.append(token)
+
+        exe_placeholders = extract_placeholders(command[0], context=f"agent {name!r} 'command[0]'")
+        if exe_placeholders - {'workdir'}:
+            bad = ', '.join(sorted(exe_placeholders - {'workdir'}))
+            raise Stop(f"Agent {name!r} executable 'command[0]' cannot use placeholder(s): {bad}")
+
+        if 'cwd' in raw_entry and raw_entry['cwd'] is not None:
+            cwd = raw_entry['cwd']
+            if not isinstance(cwd, str) or not cwd.strip():
+                raise Stop(f"Agent {name!r} 'cwd' must be a non-empty string")
+        else:
+            cwd = '{workdir}'
+        extract_placeholders(cwd, context=f"agent {name!r} 'cwd'")
+
+        agents[name] = {
+            'command': command,
+            'cwd': cwd,
+        }
+
+    default_agent = data.get('default_agent')
+    if not isinstance(default_agent, str) or not default_agent.strip():
+        raise Stop("Agents config 'default_agent' must be a non-empty string")
+    if default_agent not in agents:
+        available = ', '.join(agents)
+        raise Stop(
+            f"Agents config 'default_agent' {default_agent!r} is not defined in 'agents' "
+            f'(available: {available})'
+        )
+
+    return {
+        'path': path,
+        'agents': agents,
+        'default_agent': default_agent,
+    }

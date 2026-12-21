@@ -1,0 +1,41 @@
+{
+  "agents": {
+    "codex": {
+      "command": [
+        "codex",
+        "exec",
+        "-C",
+        "{workdir}",
+        "-s",
+        "workspace-write",
+        "-o",
+        "{message_file}",
+        "-"
+      ],
+      "cwd": "{workdir}"
+    },
+    "claude": {
+      "command": [
+        "claude",
+        "-p",
+        "--no-session-persistence",
+        "--output-format",
+        "text",
+        "--dangerously-skip-permissions"
+      ],
+      "cwd": "{workdir}"
+    },
+    "gemini": {
+      "command": [
+        "gemini",
+        "-p",
+        "{prompt}",
+        "-y",
+        "-o",
+        "text"
+      ],
+      "cwd": "{workdir}"
+    }
+  },
+  "default_agent": "codex"
+}
