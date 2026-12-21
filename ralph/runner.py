@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -13,23 +14,28 @@ import tempfile
 from ralph.workflow import (
     Stop,
     load_json,
+    load_workflow,
     loads_json,
     matches_any,
-    load_workflow,
     normalize_workflow_ref,
     parse_params,
     resolve_workflow,
     substitute_known,
 )
 
-
+RALPH_DIR = Path('.ralph')
+STATE = RALPH_DIR / 'state.json'
+PROGRESS = RALPH_DIR / 'progress.md'
+RUNS = RALPH_DIR / 'runs'
 RUNNER_PROTECTED = ('.ralph/**', '.ralph')
 COMMON_WRITES = ('blocked.json',)
+DEFAULT_LIMIT = 20
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
+_RUN_NUM = re.compile(r'^run-(\d+)$')
 
 
 def failure_id(findings):
-    """Stable across order. Changes when any finding is fixed or added."""
+    """Stable across order. Hashes (owner, check) when check is present, else (owner, reason)."""
     pairs = sorted({
         (f['owner'], f['check'] if f.get('check') else f['reason'])
         for f in findings
@@ -46,7 +52,7 @@ class Runner:
         self.codex = codex
         if limit is not None and limit < 1:
             raise Stop('Pass limit must be at least 1')
-        self.limit = 20 if limit is None else limit
+        self.limit = DEFAULT_LIMIT if limit is None else limit
         self.resume = resume
         self.timeout = timeout
         self.out = out
@@ -54,17 +60,98 @@ class Runner:
         self.workflow = None
         self.state = None
 
-    def invoke(self, text, label):
-        """One fresh, non-resumed Codex session. Its final message is kept for the record only."""
-        with tempfile.TemporaryDirectory() as tmp:
-            last = Path(tmp) / 'last.md'
-            command = [self.codex, 'exec', '-C', str(self.root), '-s', 'workspace-write', '-o', str(last), '-']
-            try:
-                subprocess.run(command, input=text, text=True, cwd=self.root, timeout=self.timeout,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except subprocess.TimeoutExpired:
-                self.out(f'{label} timed out after {self.timeout}s')
-            return last.read_text(encoding='utf-8') if last.is_file() else ''
+    # Paths and git
+
+    def git(self, *args, check=True):
+        result = subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, text=True)
+        if check and result.returncode:
+            raise Stop('git failed: ' + ' '.join(args) + ' ' + result.stderr.strip())
+        return result.stdout
+
+    def changed(self):
+        """Every changed, added or deleted path relative to the repository root."""
+        paths = set()
+        entries = self.git('status', '--porcelain=v1', '-z', '-uall').split('\0')
+        expect_orig = False
+        skip_orig = False
+        for entry in entries:
+            if expect_orig:
+                if entry:
+                    paths.add(entry)
+                expect_orig = False
+                continue
+            if skip_orig:
+                skip_orig = False
+                continue
+            if not entry:
+                continue
+            code, path = entry[:2], entry[3:]
+            paths.add(path)
+            if 'R' in code:
+                expect_orig = True
+            elif 'C' in code:
+                skip_orig = True
+        return sorted(paths)
+
+    def revert(self, paths):
+        head_out = self.git('ls-tree', '-r', '--name-only', 'HEAD', check=False)
+        head_tracked = set(head_out.splitlines())
+        staged_out = self.git('ls-files', check=False)
+        staged = set(staged_out.splitlines())
+        untracked = [p for p in paths if p not in head_tracked]
+        tracked = [p for p in paths if p in head_tracked]
+        for path in sorted(untracked, key=len, reverse=True):
+            if path in staged:
+                self.git('rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', path, check=False)
+            target = self.root / path
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            else:
+                target.unlink(missing_ok=True)
+            parent = target.parent
+            while parent != self.root and parent.exists():
+                try:
+                    parent.rmdir()
+                except OSError:
+                    break
+                parent = parent.parent
+        for path in tracked:
+            self.git('checkout', 'HEAD', '--', path)
+
+    def next_run_id(self):
+        used = set()
+        runs_dir = self.root / RUNS
+        if runs_dir.is_dir():
+            for entry in runs_dir.iterdir():
+                match = _RUN_NUM.match(entry.name)
+                if match:
+                    used.add(int(match.group(1)))
+        branches = self.git('branch', '--list', 'ralph/run-*', '--format=%(refname:short)', check=False)
+        for line in branches.splitlines():
+            name = line.strip().removeprefix('ralph/')
+            match = _RUN_NUM.match(name)
+            if match:
+                used.add(int(match.group(1)))
+        return f'run-{max(used, default=0) + 1:03d}'
+
+    # State and workflow configuration
+
+    def save(self):
+        path = self.root / STATE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as stream:
+            json.dump(self.state, stream, indent=2)
+            stream.write('\n')
+        os.replace(stream.name, path)
+
+    def load_state(self):
+        path = self.root / STATE
+        if not path.is_file():
+            return None
+        try:
+            return load_json(path)
+        except (OSError, ValueError) as exc:
+            raise Stop(f'Unreadable state file {STATE}: {exc}') from exc
 
     def _prepare_config(self, previous=None):
         """Resolve workflow and parameters for either a fresh run or a resumed run."""
@@ -102,6 +189,61 @@ class Runner:
         resolved = resolve_workflow(self.root, raw_wf, params)
         return wf_ref, resolved
 
+    # Prompts
+
+    def protected_globs(self):
+        return tuple(self.workflow['protected']) + RUNNER_PROTECTED
+
+    def writable_globs(self, step):
+        return tuple(step['writes']) + COMMON_WRITES
+
+    def prompt(self, step, findings):
+        params = self.workflow['params']
+        params_block = '\n'.join(f'- {k}: {v}' for k, v in params.items()) if params else 'None.'
+        raw_instructions = (self.root / step['prompt']).read_text(encoding='utf-8').strip()
+        instructions = substitute_known(raw_instructions, params)
+        listed_lines = []
+        for item in findings:
+            if item.get('check'):
+                listed_lines.append(f"- {item['owner']} · {item['check']} · {item['reason']}")
+            else:
+                listed_lines.append(f"- {item['owner']} · {item['reason']}")
+        listed = '\n'.join(listed_lines) or 'None.'
+        values = {
+            'step_id': step['id'],
+            'parameters': params_block,
+            'prompt_path': step['prompt'],
+            'instructions': instructions,
+            'writes': ', '.join(step['writes']),
+            'protected': ', '.join(self.protected_globs()),
+            'findings': listed,
+            'check': step['check'],
+        }
+        return PROMPT_TEMPLATE.read_text(encoding='utf-8').format_map(values)
+
+    # Agent and external check execution
+
+    def invoke(self, text, label):
+        """One fresh, non-resumed Codex session. Its final message is kept for the record only."""
+        with tempfile.TemporaryDirectory() as tmp:
+            last = Path(tmp) / 'last.md'
+            command = [self.codex, 'exec', '-C', str(self.root), '-s', 'workspace-write', '-o', str(last), '-']
+            try:
+                result = subprocess.run(command, input=text, text=True, cwd=self.root, timeout=self.timeout,
+                                        capture_output=True)
+            except FileNotFoundError as exc:
+                raise Stop(f'Agent executable not found: {self.codex}') from exc
+            except subprocess.TimeoutExpired:
+                self.out(f'{label} timed out after {self.timeout}s')
+                return last.read_text(encoding='utf-8') if last.is_file() else ''
+            if last.is_file():
+                content = last.read_text(encoding='utf-8')
+                if content:
+                    return content
+            details = '\n'.join(part.strip() for part in (result.stdout, result.stderr) if part and part.strip())
+            if details:
+                return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n'
+            return ''
 
     def run_check(self, step):
         """Execute step check command in repo root and return (exit_code, findings)."""
@@ -177,70 +319,7 @@ class Runner:
             parsed.append(finding)
         return parsed
 
-
-    def git(self, *args, check=True):
-        result = subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, text=True)
-        if check and result.returncode:
-            raise Stop('git failed: ' + ' '.join(args) + ' ' + result.stderr.strip())
-        return result.stdout
-
-    def changed(self):
-        """Every changed, added or deleted path relative to the repository root."""
-        paths = set()
-        entries = self.git('status', '--porcelain=v1', '-z', '-uall').split('\0')
-        expect_orig = False
-        skip_orig = False
-        for entry in entries:
-            if expect_orig:
-                if entry:
-                    paths.add(entry)
-                expect_orig = False
-                continue
-            if skip_orig:
-                skip_orig = False
-                continue
-            if not entry:
-                continue
-            code, path = entry[:2], entry[3:]
-            paths.add(path)
-            if 'R' in code:
-                expect_orig = True
-            elif 'C' in code:
-                skip_orig = True
-        return sorted(paths)
-
-    def revert(self, paths):
-        head_out = self.git('ls-tree', '-r', '--name-only', 'HEAD', check=False)
-        head_tracked = set(head_out.splitlines())
-        staged_out = self.git('ls-files', check=False)
-        staged = set(staged_out.splitlines())
-        untracked = [p for p in paths if p not in head_tracked]
-        tracked = [p for p in paths if p in head_tracked]
-        for path in sorted(untracked, key=len, reverse=True):
-            if path in staged:
-                self.git('rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', path, check=False)
-            target = self.root / path
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
-            else:
-                target.unlink(missing_ok=True)
-            parent = target.parent
-            while parent != self.root and parent.exists():
-                try:
-                    parent.rmdir()
-                except OSError:
-                    break
-                parent = parent.parent
-        for path in tracked:
-            self.git('checkout', 'HEAD', '--', path)
-
-
-    def protected_globs(self):
-        return tuple(self.workflow['protected']) + RUNNER_PROTECTED
-
-    def writable_globs(self, step):
-        return tuple(step['writes']) + COMMON_WRITES
-
+    # Pass handling
 
     def enforce_paths(self, step, findings):
         """Revert disallowed edits. Return a stop reason when protected files changed."""
@@ -264,28 +343,179 @@ class Runner:
             })
         return None
 
+    def blocked(self):
+        path = self.root / 'blocked.json'
+        if not path.is_file():
+            return None
+        try:
+            data = load_json(path)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        owner = data.get('owner')
+        reason = data.get('reason')
+        evidence = data.get('evidence')
+        if (
+            isinstance(owner, str) and owner.strip()
+            and isinstance(reason, str) and reason.strip()
+            and isinstance(evidence, list) and evidence
+            and all(isinstance(item, str) and item.strip() for item in evidence)
+        ):
+            return data
+        return None
+    def commit(self, step_id, passes, outcome):
+        self.git('add', '-A')
+        subject = f"ralph {self.state['run_id']} {step_id} pass {passes} {outcome}"
+        self.git('commit', '-q', '--allow-empty', '-m', subject)
 
-    def prompt(self, step, findings):
-        params = self.workflow['params']
-        params_block = '\n'.join(f'- {k}: {v}' for k, v in params.items()) if params else 'None.'
-        raw_instructions = (self.root / step['prompt']).read_text(encoding='utf-8').strip()
-        instructions = substitute_known(raw_instructions, params)
-        listed_lines = []
-        for item in findings:
-            if item.get('check'):
-                listed_lines.append(f"- {item['owner']} · {item['check']} · {item['reason']}")
-            else:
-                listed_lines.append(f"- {item['owner']} · {item['reason']}")
-        listed = '\n'.join(listed_lines) or 'None.'
-        values = {
-            'step_id': step['id'],
-            'parameters': params_block,
-            'prompt_path': step['prompt'],
-            'instructions': instructions,
-            'writes': ', '.join(step['writes']),
-            'protected': ', '.join(self.protected_globs()),
-            'findings': listed,
-            'check': step['check'],
+    def log(self, step_id, passes, exit_code, failure, base):
+        progress = self.root / PROGRESS
+        progress.parent.mkdir(parents=True, exist_ok=True)
+        line = (
+            f"- {datetime.now(timezone.utc).isoformat(timespec='seconds')} · {self.state['run_id']}"
+            f" · step {step_id} · pass {passes} · check exit {exit_code} · failure {failure or 'none'}"
+            f" · base {base[:12]}\n"
+        )
+        with progress.open('a', encoding='utf-8') as stream:
+            stream.write(line)
+
+    def keep_message(self, passes, message):
+        path = self.root / RUNS / self.state['run_id'] / f'pass-{passes:02d}.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(message or 'No final message.\n', encoding='utf-8')
+
+    def one_pass(self):
+        state = self.state
+        steps = self.workflow['steps']
+        step_index = state['step_index']
+        step = steps[step_index]
+        step_id = step['id']
+
+        state['passes'] += 1
+        passes = state['passes']
+        base = self.git('rev-parse', 'HEAD').strip()
+        message = self.invoke(self.prompt(step, state['findings']), f'Pass {passes} ({step_id})')
+
+        findings = []
+        check_rc = 0
+        halted = self.enforce_paths(step, findings)
+        blocker = None if halted else self.blocked()
+        if halted:
+            state['stop_reason'] = halted
+        elif blocker:
+            state['stop_reason'] = 'blocked'
+        else:
+            check_rc, check_findings = self.run_check(step)
+            findings.extend(check_findings)
+
+        failure = failure_id(findings) if findings else None
+        if halted:
+            pass
+        elif not findings and not blocker:
+            next_index = step_index + 1
+            state['step_index'] = next_index
+            state['step_id'] = steps[next_index]['id'] if next_index < len(steps) else None
+            state['findings'] = []
+            state['failure'] = None
+            if next_index >= len(steps):
+                state['stop_reason'] = 'complete'
+        elif findings:
+            if failure == state['failure']:
+                state['stop_reason'] = 'repeated ' + failure
+            state['failure'] = failure
+            state['findings'] = findings
+
+        exit_code = check_rc if check_rc else (1 if (findings or halted or blocker) else 0)
+        self.keep_message(passes, message)
+        self.log(step_id, passes, exit_code, failure, base)
+        if passes >= self.limit and not state['stop_reason']:
+            state['stop_reason'] = 'limit'
+        if state['stop_reason']:
+            state['finished'] = True
+        self.save()
+        outcome = (
+            halted.replace(' ', '-') if halted
+            else 'blocked' if blocker
+            else (failure or 'pass')
+        )
+        self.commit(step_id, passes, outcome)
+
+    # Run and dry-run
+
+    def start(self):
+        if self.changed():
+            raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
+        previous = self.load_state()
+        if previous and not previous.get('finished'):
+            if not self.resume:
+                raise Stop(
+                    f"Unfinished run {previous['run_id']} at step {previous['step_id']}. Use --resume."
+                )
+            self.workflow_ref, self.workflow = self._prepare_config(previous)
+            if previous.get('step_index', -1) < 0 or previous['step_index'] >= len(self.workflow['steps']):
+                raise Stop(f"Invalid step_index {previous.get('step_index')} in {STATE}")
+            self.git('switch', '-q', previous['branch'])
+            self.state = previous
+            return
+        if self.resume:
+            raise Stop('No unfinished run to resume')
+
+        self.workflow_ref, self.workflow = self._prepare_config(None)
+        run_id = self.next_run_id()
+        branch = f'ralph/{run_id}'
+        self.git('switch', '-q', '-c', branch)
+        first_step = self.workflow['steps'][0]['id']
+        self.state = {
+            'run_id': run_id,
+            'workflow': self.workflow_ref,
+            'params': dict(self.workflow['params']),
+            'branch': branch,
+            'step_index': 0,
+            'step_id': first_step,
+            'passes': 0,
+            'findings': [],
+            'failure': None,
+            'stop_reason': None,
+            'finished': False,
         }
-        return PROMPT_TEMPLATE.read_text(encoding='utf-8').format_map(values)
 
+    def run(self):
+        self.start()
+        while not self.state['finished']:
+            self.one_pass()
+        step_label = self.state['step_id'] or 'complete'
+        self.out(
+            f"Stopped: {self.state['stop_reason']} · {self.state['run_id']} · step {step_label}"
+            f" · {self.state['passes']} passes"
+        )
+        return self.state
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--workflow', help='Path to workflow.json (default: workflow.json)')
+    parser.add_argument('--param', action='append', default=[], metavar='KEY=VALUE',
+                        help='Named workflow parameter (repeatable)')
+    parser.add_argument('--resume', action='store_true', help='Resume an unfinished run')
+    parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
+    parser.add_argument('--timeout', type=int, default=3600, help='Per-pass and check timeout in seconds')
+    args = parser.parse_args(argv)
+    try:
+        runner = Runner(
+            Path.cwd(),
+            workflow=args.workflow,
+            params=args.param,
+            limit=args.limit,
+            resume=args.resume,
+            timeout=args.timeout,
+        )
+        state = runner.run()
+    except Stop as exc:
+        print('Ralph stopped: ' + str(exc), file=sys.stderr)
+        return 1
+    return 0 if state['stop_reason'] == 'complete' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

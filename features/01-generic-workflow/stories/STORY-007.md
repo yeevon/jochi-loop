@@ -1,6 +1,6 @@
 # STORY-007 · Track generic run state, git history, and stop rules
 
-**Proposed** · Depends on: [STORY-004](STORY-004.md), [STORY-005](STORY-005.md), [STORY-006](STORY-006.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-004](STORY-004.md), [STORY-005](STORY-005.md), [STORY-006](STORY-006.md) · [Feature 01](../FEATURE.md)
 
 Replace Goblin Return's `day`/`revision`/`stage` tracking with generic run state, git branch/commit naming, progress logging, resume, and stop rules.
 
