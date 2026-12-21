@@ -57,3 +57,9 @@ The copied [ralph/runner.py](../../ralph/runner.py) has a solid core loop (fresh
 | [STORY-009 · Update CLI wrapper and standalone runner test suite](stories/STORY-009.md) | STORY-008 |
 | [STORY-010 · Prove Feature 01 on a real 2-step workflow run](stories/STORY-010.md) | STORY-009 |
 
+
+## Bugs
+
+| Bug | Severity | Status |
+| --- | --- | --- |
+| [BUG-001 · Valid `blocked.json` stop reason overwritten by repeated `paths` finding](bugs/BUG-001.md) | Medium | Fixed |

@@ -298,6 +298,25 @@ class PathEnforcementTests(unittest.TestCase):
             self.assertEqual(state['stop_reason'], 'limit')
 
 
+    def test_valid_blocked_json_not_overwritten_by_repeated_paths_finding(self):
+        blocker = {
+            'owner': 'step1',
+            'reason': 'Upstream data file missing',
+            'evidence': ['Checked prompts/step1.md and input paths'],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Harness(tmp, actions=[
+                {'write': {'stray.txt': 'attempt 1'}},
+                {'write': {'stray.txt': 'attempt 2', 'blocked.json': blocker}},
+            ])
+            state = h.run(limit=5)
+            self.assertEqual(state['stop_reason'], 'blocked')
+            self.assertTrue(state['finished'])
+            self.assertEqual(state['passes'], 2)
+            self.assertFalse((h.root / 'stray.txt').exists())
+            self.assertTrue((h.root / 'blocked.json').is_file())
+
+
 class StateHistoryAndResumeTests(unittest.TestCase):
     def test_refuse_dirty_tree_and_missing_prompt_file(self):
         with tempfile.TemporaryDirectory() as tmp:

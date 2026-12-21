@@ -409,10 +409,10 @@ class Runner:
             check_rc, check_findings = self.run_check(step)
             findings.extend(check_findings)
 
-        failure = failure_id(findings) if findings else None
-        if halted:
+        failure = failure_id(findings) if (findings and not halted and not blocker) else None
+        if halted or blocker:
             pass
-        elif not findings and not blocker:
+        elif not findings:
             next_index = step_index + 1
             state['step_index'] = next_index
             state['step_id'] = steps[next_index]['id'] if next_index < len(steps) else None
@@ -420,7 +420,7 @@ class Runner:
             state['failure'] = None
             if next_index >= len(steps):
                 state['stop_reason'] = 'complete'
-        elif findings:
+        else:
             if failure == state['failure']:
                 state['stop_reason'] = 'repeated ' + failure
             state['failure'] = failure
