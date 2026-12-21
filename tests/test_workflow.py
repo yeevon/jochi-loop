@@ -150,6 +150,23 @@ class ParameterAndPlaceholderTests(unittest.TestCase):
                 wf.load_workflow(root)
 
 
+class GlobMatchingTests(unittest.TestCase):
+    def test_segment_aware_glob_matching(self):
+        self.assertTrue(wf.match_path('out/day-001/roster.json', 'out/day-001/*.json'))
+        self.assertFalse(wf.match_path('out/day-001/nested/roster.json', 'out/day-001/*.json'))
+
+        self.assertTrue(wf.match_path('checks/roster.py', 'checks/**'))
+        self.assertTrue(wf.match_path('checks/nested/deep/roster.py', 'checks/**'))
+        self.assertFalse(wf.match_path('checks_other/roster.py', 'checks/**'))
+
+        self.assertTrue(wf.match_path('.ralph/state.json', '.ralph/**'))
+        self.assertTrue(wf.match_path('.ralph/runs/run-001/pass-01.md', '.ralph/**'))
+
+        self.assertTrue(wf.match_path('a/b.json', 'a/**/b.json'))
+        self.assertTrue(wf.match_path('a/x/y/b.json', 'a/**/b.json'))
+        self.assertFalse(wf.match_path('ax/b.json', 'a/**/b.json'))
+
+
 
 if __name__ == '__main__':
     unittest.main()

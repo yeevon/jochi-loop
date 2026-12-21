@@ -1,11 +1,11 @@
 """External Ralph loop. Start one fresh agent session per pass and decide continuation from external checks."""
 import argparse
 from datetime import datetime, timezone
-from fnmatch import fnmatch
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,11 +14,16 @@ from ralph.workflow import (
     Stop,
     load_json,
     loads_json,
+    matches_any,
     load_workflow,
     normalize_workflow_ref,
     parse_params,
     resolve_workflow,
 )
+
+
+RUNNER_PROTECTED = ('.ralph/**', '.ralph')
+COMMON_WRITES = ('blocked.json',)
 
 
 def failure_id(findings):
@@ -161,4 +166,91 @@ class Runner:
                 finding['check'] = id_val
             parsed.append(finding)
         return parsed
+
+
+    def git(self, *args, check=True):
+        result = subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, text=True)
+        if check and result.returncode:
+            raise Stop('git failed: ' + ' '.join(args) + ' ' + result.stderr.strip())
+        return result.stdout
+
+    def changed(self):
+        """Every changed, added or deleted path relative to the repository root."""
+        paths = set()
+        entries = self.git('status', '--porcelain=v1', '-z', '-uall').split('\0')
+        expect_orig = False
+        skip_orig = False
+        for entry in entries:
+            if expect_orig:
+                if entry:
+                    paths.add(entry)
+                expect_orig = False
+                continue
+            if skip_orig:
+                skip_orig = False
+                continue
+            if not entry:
+                continue
+            code, path = entry[:2], entry[3:]
+            paths.add(path)
+            if 'R' in code:
+                expect_orig = True
+            elif 'C' in code:
+                skip_orig = True
+        return sorted(paths)
+
+    def revert(self, paths):
+        head_out = self.git('ls-tree', '-r', '--name-only', 'HEAD', check=False)
+        head_tracked = set(head_out.splitlines())
+        staged_out = self.git('ls-files', check=False)
+        staged = set(staged_out.splitlines())
+        untracked = [p for p in paths if p not in head_tracked]
+        tracked = [p for p in paths if p in head_tracked]
+        for path in sorted(untracked, key=len, reverse=True):
+            if path in staged:
+                self.git('rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', path, check=False)
+            target = self.root / path
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            else:
+                target.unlink(missing_ok=True)
+            parent = target.parent
+            while parent != self.root and parent.exists():
+                try:
+                    parent.rmdir()
+                except OSError:
+                    break
+                parent = parent.parent
+        for path in tracked:
+            self.git('checkout', 'HEAD', '--', path)
+
+
+    def protected_globs(self):
+        return tuple(self.workflow['protected']) + RUNNER_PROTECTED
+
+    def writable_globs(self, step):
+        return tuple(step['writes']) + COMMON_WRITES
+
+
+    def enforce_paths(self, step, findings):
+        """Revert disallowed edits. Return a stop reason when protected files changed."""
+        changed = self.changed()
+        protected_patterns = self.protected_globs()
+        protected_hits = [p for p in changed if matches_any(p, protected_patterns)]
+        if protected_hits:
+            self.revert(changed)
+            self.out('Reverted pass that changed checks: ' + ', '.join(protected_hits))
+            return 'checks modified'
+
+        writable_patterns = self.writable_globs(step)
+        outside = [p for p in changed if not matches_any(p, writable_patterns)]
+        if outside:
+            self.revert(outside)
+            self.out(f"Reverted paths outside step {step['id']}: {', '.join(outside)}")
+            findings.append({
+                'owner': step['id'],
+                'check': 'paths',
+                'reason': 'Wrote outside writable paths: ' + ', '.join(outside),
+            })
+        return None
 

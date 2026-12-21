@@ -221,3 +221,82 @@ def resolve_workflow(root, workflow, params):
     }
 
 
+def _compile_segment(segment):
+    out = []
+    i, length = 0, len(segment)
+    while i < length:
+        char = segment[i]
+        if char == '*':
+            out.append('[^/]*')
+        elif char == '?':
+            out.append('[^/]')
+        elif char == '[':
+            j = i + 1
+            if j < length and segment[j] in ('!', '^'):
+                j += 1
+            if j < length and segment[j] == ']':
+                j += 1
+            while j < length and segment[j] != ']':
+                j += 1
+            if j < length:
+                inner = segment[i + 1:j]
+                if inner.startswith('!'):
+                    inner = '^' + inner[1:]
+                inner = inner.replace('\\', '\\\\')
+                out.append(f'[{inner}]')
+                i = j
+            else:
+                out.append(r'\[')
+        else:
+            out.append(re.escape(char))
+        i += 1
+    return ''.join(out)
+
+
+def glob_to_regex(pattern):
+    """Compile a segment-aware path glob (* within a segment, ** across nested directories)."""
+    norm = pattern.strip().replace('\\', '/')
+    while norm.startswith('./'):
+        norm = norm[2:]
+    norm = norm.strip('/')
+    if not norm:
+        return re.compile(r'^$')
+    parts = [part for part in norm.split('/') if part and part != '.']
+    collapsed = []
+    for part in parts:
+        if part == '**' and collapsed and collapsed[-1] == '**':
+            continue
+        collapsed.append(part)
+    if collapsed == ['**']:
+        return re.compile(r'^.+$')
+    regex = ['^']
+    for idx, part in enumerate(collapsed):
+        is_first = idx == 0
+        is_last = idx == len(collapsed) - 1
+        if part == '**':
+            if is_first:
+                regex.append('(?:.+/)?')
+            elif is_last:
+                regex.append('/.+')
+            else:
+                regex.append('/(?:.+/)?')
+        else:
+            if idx > 0 and collapsed[idx - 1] != '**':
+                regex.append('/')
+            regex.append(_compile_segment(part))
+    regex.append('$')
+    return re.compile(''.join(regex))
+
+
+def match_path(path, pattern):
+    """Return True if a relative POSIX path matches the segment-aware glob pattern."""
+    norm = str(path).replace('\\', '/')
+    while norm.startswith('./'):
+        norm = norm[2:]
+    norm = norm.strip('/')
+    return bool(glob_to_regex(pattern).match(norm))
+
+
+def matches_any(path, patterns):
+    """Return True if path matches at least one segment-aware glob pattern."""
+    return any(match_path(path, pattern) for pattern in patterns)

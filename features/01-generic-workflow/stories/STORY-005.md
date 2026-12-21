@@ -1,6 +1,6 @@
 # STORY-005 · Enforce protected and writable paths from workflow.json
 
-**Proposed** · Depends on: [STORY-003](STORY-003.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-003](STORY-003.md) · [Feature 01](../FEATURE.md)
 
 Protect workflow definitions, checks, and skills from modification while reverting any stray edits outside the active step's declared `writes`.
 
