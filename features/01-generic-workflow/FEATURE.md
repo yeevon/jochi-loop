@@ -1,6 +1,6 @@
 # Feature 01 · Generic workflow runner
 
-**Proposed** · Depends on: None · [Feature index](../README.md)
+**Implemented** · Depends on: None · [Feature index](../README.md)
 
 As a workflow author, I want `tools/ralph` to execute any workflow declared in a `workflow.json` file using external check commands, with zero Goblin Return story coupling.
 

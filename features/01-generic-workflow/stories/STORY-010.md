@@ -1,6 +1,6 @@
 # STORY-010 · Prove Feature 01 on a real 2-step workflow run
 
-**Proposed** · Depends on: [STORY-009](STORY-009.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-009](STORY-009.md) · [Feature 01](../FEATURE.md)
 
 Prove the generic sequential runner end to end against a real coding agent (Design Rule 1) before starting Feature 02.
 

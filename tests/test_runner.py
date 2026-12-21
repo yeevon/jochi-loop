@@ -457,6 +457,20 @@ class DryRunAndCliTests(unittest.TestCase):
             self.assertEqual(h.state()['stop_reason'], 'complete')
             self.assertFalse((REPO_ROOT / '.ralph').exists())
 
+    def test_example_workflow_dry_run_from_jochi_loop(self):
+        dry = subprocess.run(
+            ['bash', str(TOOLS_RALPH), '--workflow', 'examples/two-step/workflow.json',
+             '--param', 'item=lantern', '--dry-run'],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn('Step 1: spec', dry.stdout)
+        self.assertIn('Step 2: summary', dry.stdout)
+        self.assertIn('out/lantern/spec.json', dry.stdout)
+        self.assertIn('out/lantern/summary.md', dry.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
