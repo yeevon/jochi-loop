@@ -137,3 +137,16 @@ def validate_agent_executable(root, agent_name, entry):
     if not resolved:
         raise Stop(f'Agent {agent_name!r} executable not found on PATH: {exe}')
     return resolved
+
+
+def render_agent_invocation(entry, values):
+    """Render command list, cwd, and command placeholder set for one pass invocation."""
+    command = []
+    cmd_placeholders = set()
+    for idx, token in enumerate(entry['command']):
+        cmd_placeholders |= extract_placeholders(token, context=f"command[{idx}]")
+        command.append(
+            substitute(token, ALLOWED_PLACEHOLDERS, values, context=f"command[{idx}]")
+        )
+    cwd = substitute(entry['cwd'], ALLOWED_PLACEHOLDERS, values, context='cwd')
+    return command, cwd, cmd_placeholders

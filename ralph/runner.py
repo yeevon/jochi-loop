@@ -13,6 +13,7 @@ import tempfile
 
 from ralph.agents import (
     load_agents,
+    render_agent_invocation,
     validate_agent_executable,
 )
 from ralph.workflow import (
@@ -260,25 +261,57 @@ class Runner:
         if self.agent_entry is None:
             self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(self.state)
         with tempfile.TemporaryDirectory() as tmp:
-            last = Path(tmp) / 'last.md'
-            command = [
-                tok.replace('{workdir}', str(self.root)).replace('{message_file}', str(last))
-                for tok in self.agent_entry['command']
-            ]
+            tmp_path = Path(tmp)
+            prompt_path = tmp_path / 'prompt.md'
+            message_path = tmp_path / 'last.md'
+            values = {
+                'workdir': str(self.root),
+                'prompt': text,
+                'prompt_file': str(prompt_path),
+                'message_file': str(message_path),
+            }
+            command, cwd, cmd_placeholders = render_agent_invocation(self.agent_entry, values)
+            if 'prompt_file' in cmd_placeholders:
+                prompt_path.write_text(text, encoding='utf-8')
+            uses_prompt_arg = bool(cmd_placeholders & {'prompt', 'prompt_file'})
+            uses_message_file = 'message_file' in cmd_placeholders
+            run_kwargs = {'stdin': subprocess.DEVNULL} if uses_prompt_arg else {'input': text}
             try:
-                result = subprocess.run(command, input=text, text=True, cwd=self.root, timeout=self.timeout,
-                                        capture_output=True)
+                result = subprocess.run(
+                    command,
+                    **run_kwargs,
+                    text=True,
+                    cwd=cwd,
+                    timeout=self.timeout,
+                    capture_output=True,
+                )
             except FileNotFoundError as exc:
                 raise Stop(f'Agent executable not found for {self.agent_name!r}: {exc}') from exc
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as exc:
                 self.out(f'{label} timed out after {self.timeout}s')
-                return last.read_text(encoding='utf-8') if last.is_file() else ''
-            if last.is_file():
-                content = last.read_text(encoding='utf-8')
-                if content:
-                    return content
-            details = '\n'.join(part.strip() for part in (result.stdout, result.stderr) if part and part.strip())
-            if details:
+                if uses_message_file:
+                    return message_path.read_text(encoding='utf-8') if message_path.is_file() else ''
+                out = exc.stdout
+                if isinstance(out, bytes):
+                    out = out.decode('utf-8', errors='replace')
+                return out if (out and out.strip()) else ''
+
+            if uses_message_file:
+                if message_path.is_file():
+                    content = message_path.read_text(encoding='utf-8')
+                    if content and content.strip():
+                        return content
+                details = '\n'.join(
+                    part.strip() for part in (result.stdout, result.stderr) if part and part.strip()
+                )
+                if details:
+                    return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n'
+                return ''
+
+            if result.stdout and result.stdout.strip():
+                return result.stdout
+            if result.stderr and result.stderr.strip():
+                details = result.stderr.strip()
                 return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n'
             return ''
 
