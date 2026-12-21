@@ -1,6 +1,6 @@
 # STORY-002 · Load and validate workflow.json
 
-**Proposed** · Depends on: [STORY-001](STORY-001.md) · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: [STORY-001](STORY-001.md) · [Feature 01](../FEATURE.md)
 
 Introduce a workflow loader that reads a declarative `workflow.json` file and validates its structure before any agent pass starts.
 
