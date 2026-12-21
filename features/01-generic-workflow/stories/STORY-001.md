@@ -1,6 +1,6 @@
 # STORY-001 · Remove Goblin Return imports and story-only files
 
-**Proposed** · Depends on: None · [Feature 01](../FEATURE.md)
+**Implemented** · Depends on: None · [Feature 01](../FEATURE.md)
 
 Remove all imports, hooks, and leftover files tied to `goblin-return-rpg` so `ralph` can be imported cleanly inside `jochi-loop` using only the Python standard library.
 

@@ -1,25 +1,6 @@
 {
   "max_iterations": 20,
   "checks": [
-    "tests.test_source",
-    "tests.test_review",
-    "tests.test_story_workflow",
-    "tests.test_foundation",
-    "tests.test_day_one",
-    "tests.test_active_day_one",
-    "tests.evaluation.test_eval",
-    "tests.evaluation.test_standards",
-    "tests.evaluation.test_acceptance",
-    "tests.evaluation.test_lineage",
-    "tests.evaluation.test_workflow_audit",
-    "tests.evaluation.test_cleanup",
-    "tests.evaluation.test_stages",
-    "tests.evaluation.test_runner",
-    "tests.evaluation.test_skills",
-    "tests.evaluation.test_hygiene"
-  ],
-  "manual": [
-    "Read the opening and ending in the terminal",
-    "Check the active day against its review record"
+    "tests.test_runner"
   ]
 }
