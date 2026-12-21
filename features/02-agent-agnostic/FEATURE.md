@@ -1,6 +1,6 @@
 # Feature 02 · Agent-agnostic execution and cross-agent resume
 
-**Proposed** · Depends on: [Feature 01](../01-generic-workflow/FEATURE.md) · [Feature index](../README.md)
+**Implemented** · Depends on: [Feature 01](../01-generic-workflow/FEATURE.md) · [Feature index](../README.md)
 
 As a project owner, I want to choose which coding agent runs a workflow from the command line and resume a stopped run on a different agent without losing finished steps.
 
@@ -41,4 +41,13 @@ As a project owner, I want to choose which coding agent runs a workflow from the
 
 ## Stories
 
-*To be broken down next in `stories/`.*
+| Story | Depends on |
+| --- | --- |
+| [STORY-011 · Load and validate declarative agents configuration (`agents.json`)](stories/STORY-011.md) | None |
+| [STORY-012 · Select agent via `--agent` and validate executable before pass 0](stories/STORY-012.md) | STORY-011 |
+| [STORY-013 · Invoke configured agents via command templates](stories/STORY-013.md) | STORY-012 |
+| [STORY-014 · Record active agent in state, progress log, and `--dry-run`](stories/STORY-014.md) | STORY-013 |
+| [STORY-015 · Resume stopped or interrupted runs on a different agent](stories/STORY-015.md) | STORY-014 |
+| [STORY-016 · Move and rewrite `skills/ralph-loop/SKILL.md` to be agent-agnostic](stories/STORY-016.md) | None |
+| [STORY-017 · Add standalone tests for multi-agent execution and cross-agent resume](stories/STORY-017.md) | STORY-015, STORY-016 |
+| [STORY-018 · Prove Feature 02 on a real cross-agent resume run](stories/STORY-018.md) | STORY-017 |

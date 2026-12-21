@@ -11,7 +11,7 @@ Each feature must pass its automated suite and be proven on a real agent run bef
 | # | Feature | Depends on | Status |
 | --- | --- | --- | --- |
 | 01 | [Generic workflow runner](01-generic-workflow/FEATURE.md) | None | Implemented |
-| 02 | [Agent-agnostic execution and cross-agent resume](02-agent-agnostic/FEATURE.md) | 01 | Proposed |
+| 02 | [Agent-agnostic execution and cross-agent resume](02-agent-agnostic/FEATURE.md) | 01 | Implemented |
 | 03 | [DAG scheduling and cross-step retriggering](03-dag-retrigger/FEATURE.md) | 02 | Proposed |
 | 04 | [Concurrent execution with isolated working copies](04-concurrent-isolation/FEATURE.md) | 03 | Proposed |
 
