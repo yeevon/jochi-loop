@@ -1,6 +1,6 @@
 # STORY-051 · Prove Feature 04 on a real concurrent diamond run
 
-**Proposed** · Depends on: [STORY-050](STORY-050.md) · [Feature 04](../FEATURE.md)
+**Implemented** · Depends on: [STORY-050](STORY-050.md) · [Feature 04](../FEATURE.md)
 
 Prove concurrent execution in isolated working copies end to end on a real agent before Feature 04 is called done.
 

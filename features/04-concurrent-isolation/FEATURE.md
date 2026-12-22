@@ -1,6 +1,6 @@
 # Feature 04 · Concurrent execution with isolated working copies
 
-**Proposed** · Depends on: [Feature 03.1](../03.1-refactor-cleanup/FEATURE.md) · [Feature index](../README.md)
+**Implemented** · Depends on: [Feature 03.1](../03.1-refactor-cleanup/FEATURE.md) · [Feature index](../README.md)
 
 As a project owner, I want independent workflow steps whose dependencies have passed to run concurrently in isolated working copies so stray edits are attributable and never pollute the main working tree.
 
@@ -33,6 +33,19 @@ Running multiple agents concurrently in one shared working tree breaks path enfo
 
 - Stub tests verify parallel execution of ready steps, accurate stray-edit attribution to the offending step while a clean sibling passes, protected-file halt without tainting the main tree, worktree cleanup on crash/timeout, and resume after partial batch failure, and assert every run-branch commit matches `ralph <run_id> ...`.
 - Proven on a real run with two independent steps executing concurrently in separate working copies, passing checks, and committing cleanly into the main tree, with manual git-log audit confirming every commit on `ralph/<run_id>` starts with `ralph <run_id> `.
+
+## Real run (STORY-051)
+
+`examples/diamond/` was copied into a disposable git repo and run with `tools/ralph --param topic=lantern --max-workers 2 --limit 12` on the bundled `codex` agent, at jochi-loop `c9e31dc`, on 2026-12-22.
+
+- **Dry run:** `Max workers: 2` and `Concurrent: step_a, step_b`.
+- **Result:** `complete` in 6 passes (exit 0): `roster` (1), `step_a` (2) and `step_b` (3) as one concurrent batch, `reviewer` (4) failing with a `step_a`-owned `peer_tag` finding (`Set "peer_tag" in out/lantern/part_a.json to "lantern-power-source"`), `step_a` (5) alone, and `reviewer` (6) passing. `step_b` ran once.
+- **Concurrency:** a sampler of `git worktree list` showed two `ralph-*` working copies registered at once for about 14 seconds. Passes 2 and 3 ran in distinct copies (`/tmp/ralph-run-001-step_a-*` and `/tmp/ralph-run-001-step_b-*`, both named in their pass messages), and both progress lines share the batch's base commit.
+- **Commit audit:** `git log --format=%s <base>..ralph/run-001` shows exactly 6 commits, all starting with `ralph run-001 `, with no agent-authored commits. Each commit touches only its step's `writes` file plus `.ralph/`.
+- **State:** `.ralph/state.json` ends `complete`, `finished`, `step_id: null`, with every step `passed` and no findings. All four check scripts exit 0 on the final outputs.
+- **Cleanup:** `git worktree list` shows only the main tree, and no `ralph-*` directories remain in the temp dir. The disposable repo's tree is clean.
+- **jochi-loop:** 226 tests pass, `ralph/check.py` passes with and without `-O`, coverage shows no regressions, and no `.ralph/` was left behind.
+- **Observation, not a defect:** pass messages link to files inside their working copies (`/tmp/ralph-run-001-...`), which no longer exist after cleanup.
 
 ## Stories
 
