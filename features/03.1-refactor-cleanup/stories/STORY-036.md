@@ -1,6 +1,6 @@
 # STORY-036 · Characterize blocker validation and stop rules
 
-**Proposed** · Phase B · Depends on: [STORY-033](STORY-033.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase B · Depends on: [STORY-033](STORY-033.md) · [Feature 03.1](../FEATURE.md)
 
 Pin `Runner.inspect_blocker()` and the stop-rule branches of `Runner.one_pass()` that never execute today, before STORY-042 rewrites pass transitions into pure functions.
 

@@ -1,13 +1,15 @@
 """Characterization tests that pin current runner guard behavior (Feature 03.1 Phase B)."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ralph import runner as ralph
-from tests.harness import CHECK_SCRIPT, RepoHarness
+from tests.harness import CHECK_SCRIPT, RepoHarness, diamond_workflow
 
 OK_ONE = {'out/alpha/one.json': {'ok': True}}
 NOTES = ''.join(f'line {i}\n' for i in range(30))
@@ -280,6 +282,104 @@ class AgentMessageAndTimeoutTests(unittest.TestCase):
         state, _ = self.run_agent({'write': OK_ONE, 'exit': 3}, 'stdin_file')
         self.assertEqual(state['steps']['step1']['status'], 'passed')
         self.assertEqual(state['steps']['step1']['attempt_history'][0]['exit_code'], 0)
+
+
+class BlockerAndStopRuleTests(unittest.TestCase):
+    VALID_BLOCKER = {'owner': 'step1', 'reason': 'Input missing', 'evidence': ['looked at prompts/step1.md']}
+
+    def test_invalid_blockers_are_reverted_with_a_blocked_finding_and_the_run_continues(self):
+        valid = self.VALID_BLOCKER
+        cases = [
+            ('invalid json', '{not json', None),
+            ('non-object root', '[1, 2]', 'root must be a JSON object'),
+            ('missing owner', {k: v for k, v in valid.items() if k != 'owner'}, "missing non-empty 'owner'"),
+            ('blank owner', dict(valid, owner='  '), "missing non-empty 'owner'"),
+            ('missing reason', {k: v for k, v in valid.items() if k != 'reason'}, "missing non-empty 'reason'"),
+            ('blank reason', dict(valid, reason=''), "missing non-empty 'reason'"),
+            ('missing evidence', {k: v for k, v in valid.items() if k != 'evidence'}, "missing non-empty 'evidence' list of strings"),
+            ('empty evidence', dict(valid, evidence=[]), "missing non-empty 'evidence' list of strings"),
+            ('non-string evidence item', dict(valid, evidence=['ok', 5]), "missing non-empty 'evidence' list of strings"),
+            ('blank evidence item', dict(valid, evidence=['ok', ' ']), "missing non-empty 'evidence' list of strings"),
+        ]
+        for label, blocker, problem in cases:
+            with self.subTest(label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    h = RepoHarness(tmp, actions=[{'write': {**OK_ONE, 'blocked.json': blocker}}])
+                    state = h.run(limit=1)
+                    self.assertEqual(state['stop_reason'], 'limit')
+                    self.assertFalse((h.root / 'blocked.json').exists())
+                    findings = state['steps']['step1']['findings']
+                    self.assertEqual(len(findings), 1)
+                    self.assertEqual(findings[0]['owner'], 'step1')
+                    self.assertEqual(findings[0]['check'], 'blocked')
+                    self.assertTrue(findings[0]['reason'].startswith('Invalid blocked.json ('), findings[0]['reason'])
+                    self.assertIn(
+                        problem or 'Expecting property name',
+                        findings[0]['reason'],
+                    )
+
+    def test_valid_blocked_json_already_committed_still_costs_one_pass_then_stops_blocked(self):
+        # Pinned: a blocker present before a fresh run does not prevent the first agent pass;
+        # the run stops 'blocked' after that pass. Resume refuses earlier (see resume guards).
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, files={'blocked.json': json.dumps(self.VALID_BLOCKER)}, actions=[{}])
+            state = h.run(limit=5)
+            self.assertEqual(state['stop_reason'], 'blocked')
+            self.assertEqual(state['passes'], 1)
+            self.assertEqual(len(h.calls()), 1)
+            self.assertTrue((h.root / 'blocked.json').is_file())
+
+    def test_two_tainted_passes_with_the_same_self_failure_stop_repeated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=[{'write': {'stray.txt': 'one'}}, {'write': {'stray.txt': 'two'}}])
+            state = h.run(limit=10)
+            expected = ralph.failure_id([
+                {'owner': 'step1', 'check': 'paths', 'reason': 'x'},
+                {'owner': 'step1', 'check': 'exists', 'reason': 'y'},
+            ])
+            self.assertEqual(state['stop_reason'], 'repeated ' + expected)
+            self.assertEqual(state['passes'], 2)
+
+    def test_cross_step_pass_stops_on_repeated_self_failure_when_upstream_failure_changes(self):
+        def finding(owner, check):
+            return {'owner': owner, 'check': check, 'reason': f'{check} failed'}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=diamond_workflow(), check_queue=[
+                {'exit': 0},
+                {'exit': 1, 'findings': [finding('roster', 'r1'), finding('step_a', 's')]},
+                {'exit': 0},
+                {'exit': 1, 'findings': [finding('roster', 'r2'), finding('step_a', 's')]},
+            ])
+            state = h.run(limit=10)
+            self.assertEqual(h.called_steps(), ['roster', 'step_a', 'roster', 'step_a'])
+            self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([finding('step_a', 's')]))
+
+    def test_limit_below_one_is_rejected(self):
+        for limit in (0, -3):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ralph.Stop, 'Pass limit must be at least 1'):
+                    ralph.Runner(Path('.'), limit=limit)
+
+    def test_one_pass_after_completion_does_nothing(self):
+        # Pinned: the early return does not call save(), invoke an agent, or commit.
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=[
+                {'write': OK_ONE},
+                {'write': {'out/alpha/two.json': {'ok': True}}},
+            ])
+            with patch.dict(os.environ, h.env()):
+                runner = h.runner()
+                final = runner.run()
+                head, calls, saved = h.git('rev-parse', 'HEAD'), len(h.calls()), h.state()
+                runner.one_pass()
+            self.assertEqual(final['stop_reason'], 'complete')
+            self.assertEqual(runner.state['stop_reason'], 'complete')
+            self.assertEqual(runner.state['passes'], 2)
+            self.assertEqual(len(h.calls()), calls)
+            self.assertEqual(h.git('rev-parse', 'HEAD'), head)
+            self.assertEqual(h.state(), saved)
+            h.assert_runner_commits(h.state(), base=h.base_sha)
 
 
 if __name__ == '__main__':
