@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from ralph import state as st
+from ralph.checks import failure_id as failure_id_of
 from ralph import workflow as wf
 from tests.harness import RepoHarness, diamond_workflow
 
@@ -210,6 +211,139 @@ class ResumePreparationTests(unittest.TestCase):
         state['steps'] = dict(reversed(list(state['steps'].items())))
         prepared = st.prepare_resume_state(state, resolved, 'a')
         self.assertEqual(list(prepared['steps']), resolved['order'])
+
+
+def f(owner, check=None, reason='r'):
+    item = {'owner': owner, 'reason': reason}
+    if check is not None:
+        item['check'] = check
+    return item
+
+
+class TransitionTests(unittest.TestCase):
+    """apply_check_result on a diamond whose reviewer is the active step."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.resolved = resolved_diamond(tmp.name)
+        self.state = run_state(self.resolved, step_id='reviewer')
+        for sid in ('roster', 'step_a', 'step_b'):
+            self.state['steps'][sid]['status'] = 'passed'
+
+    def apply(self, guard=(), check=(), step_id='reviewer'):
+        return st.apply_check_result(self.state, self.resolved, step_id, list(guard), list(check))
+
+    def step(self, sid):
+        return self.state['steps'][sid]
+
+    def test_clean_pass_marks_step_passed_and_clears_ancestor_memory(self):
+        self.step('reviewer').update(status='needs_retry', findings=[f('reviewer')], last_failure='x')
+        self.step('reviewer')['retrigger_findings'] = [f('reviewer')]
+        self.step('step_a')['retrigger_failures'] = {'reviewer': 'fid', 'other': 'keep'}
+        self.assertEqual(self.apply(), ('pass', None, None))
+        reviewer = self.step('reviewer')
+        self.assertEqual(
+            (reviewer['status'], reviewer['findings'], reviewer['retrigger_findings'], reviewer['last_failure']),
+            ('passed', [], [], None),
+        )
+        self.assertEqual(self.step('step_a')['retrigger_failures'], {'other': 'keep'})
+        self.assertIsNone(self.state['stop_reason'])
+
+    def test_tainted_pass_keeps_only_self_findings_and_never_retriggers_upstream(self):
+        guard = [{'owner': 'reviewer', 'check': 'paths', 'reason': 'stray'}]
+        check = [f('step_a', 'c'), f('reviewer', 'self')]
+        outcome, log_failure, notice = self.apply(guard, check)
+        expected = failure_id_of(guard + [f('reviewer', 'self')])
+        self.assertEqual((outcome, log_failure, notice), (expected, expected, None))
+        self.assertEqual(self.step('reviewer')['findings'], guard + [f('reviewer', 'self')])
+        self.assertEqual(self.step('reviewer')['status'], 'needs_retry')
+        self.assertEqual(self.step('step_a')['status'], 'passed')
+        self.assertEqual(self.step('step_a')['retrigger_findings'], [])
+        self.assertIsNone(self.state['stop_reason'])
+        self.assertEqual(self.step('reviewer')['last_failure'], expected)
+        self.apply(guard, check)
+        self.assertEqual(self.state['stop_reason'], 'repeated ' + expected)
+
+    def test_invalid_owners_halt_with_a_check_contract_notice(self):
+        outcome, log_failure, notice = self.apply(check=[f('step_a'), f('ghost'), f('roster'), f('ghost')])
+        self.assertEqual(notice, (
+            "Invalid finding owner(s) from step 'reviewer' check: ghost "
+            '(allowed owners: reviewer, roster, step_a, step_b)'
+        ))
+        self.assertEqual((outcome, log_failure), ('check-contract', f'check-contract ({notice})'))
+        self.assertEqual(self.state['stop_reason'], 'check contract')
+        self.assertEqual(self.step('reviewer')['findings'], [{
+            'owner': 'reviewer', 'check': 'check-contract', 'reason': notice,
+        }])
+        self.assertEqual(self.step('step_a')['status'], 'passed')
+
+    def test_self_only_failure_records_findings_and_repeats_on_the_same_failure(self):
+        self.step('step_a')['retrigger_failures'] = {'reviewer': 'old'}
+        check = [f('reviewer', 'c1')]
+        fid = failure_id_of(check)
+        self.assertEqual(self.apply(check=check), (fid, fid, None))
+        reviewer = self.step('reviewer')
+        self.assertEqual((reviewer['status'], reviewer['findings'], reviewer['last_failure']), ('needs_retry', check, fid))
+        self.assertEqual(self.step('step_a')['retrigger_failures'], {})
+        self.assertIsNone(self.state['stop_reason'])
+        self.apply(check=[f('reviewer', 'c1', reason='different text')])
+        self.assertEqual(self.state['stop_reason'], 'repeated ' + fid)
+
+    def test_upstream_findings_retrigger_that_step_and_reset_its_descendants(self):
+        check = [f('step_a', 'peer')]
+        fid = failure_id_of(check)
+        self.step('reviewer')['last_failure'] = 'stale'
+        self.assertEqual(self.apply(check=check), (fid, fid, None))
+        step_a = self.step('step_a')
+        self.assertEqual((step_a['status'], step_a['retrigger_findings'], step_a['findings']), ('needs_retry', check, []))
+        self.assertEqual(step_a['retrigger_failures'], {'reviewer': fid})
+        reviewer = self.step('reviewer')
+        self.assertEqual((reviewer['status'], reviewer['findings'], reviewer['last_failure']), ('pending', [], None))
+        self.assertEqual(self.step('step_b')['status'], 'passed')
+        self.assertEqual(self.step('roster')['status'], 'passed')
+        self.assertIsNone(self.state['stop_reason'])
+
+    def test_upstream_plus_self_findings_keep_the_active_step_retrying_and_clear_stale_memory(self):
+        # BUG-007: stale retrigger_failures on the active step are cleared when it is reset.
+        self.step('reviewer')['retrigger_failures'] = {}
+        self.step('step_a')['retrigger_failures'] = {}
+        check = [f('step_a', 'peer'), f('reviewer', 'own')]
+        self.apply(check=check)
+        reviewer = self.step('reviewer')
+        self.assertEqual((reviewer['status'], reviewer['findings']), ('needs_retry', [f('reviewer', 'own')]))
+        self.assertEqual(reviewer['last_failure'], failure_id_of([f('reviewer', 'own')]))
+        self.assertEqual(reviewer['retrigger_failures'], {})
+
+    def test_multiple_upstream_owners_invalidate_the_union_of_their_descendants(self):
+        self.step('step_b')['status'] = 'passed'
+        self.apply(check=[f('roster', 'r'), f('step_b', 'b')])
+        self.assertEqual(self.step('roster')['status'], 'needs_retry')
+        self.assertEqual(self.step('step_b')['status'], 'needs_retry')
+        self.assertEqual(self.step('step_a')['status'], 'pending')
+        self.assertEqual(self.step('reviewer')['status'], 'pending')
+
+    def test_repeated_upstream_failure_stops_and_wins_over_a_repeated_self_failure(self):
+        up, own = [f('step_a', 'peer')], [f('reviewer', 'own')]
+        up_fid, own_fid = failure_id_of(up), failure_id_of(own)
+        self.step('step_a')['retrigger_failures'] = {'reviewer': up_fid}
+        self.step('reviewer')['last_failure'] = own_fid
+        self.apply(check=up + own)
+        self.assertEqual(self.state['stop_reason'], 'repeated ' + up_fid)
+
+    def test_repeated_self_failure_stops_when_the_upstream_failure_changed(self):
+        own = [f('reviewer', 'own')]
+        own_fid = failure_id_of(own)
+        self.step('step_a')['retrigger_failures'] = {'reviewer': 'different'}
+        self.step('reviewer')['last_failure'] = own_fid
+        self.apply(check=[f('step_a', 'peer')] + own)
+        self.assertEqual(self.state['stop_reason'], 'repeated ' + own_fid)
+        self.assertEqual(self.step('step_a')['retrigger_failures'], {'reviewer': failure_id_of([f('step_a', 'peer')])})
+
+    def test_upstream_owner_without_findings_has_its_memory_for_this_step_dropped(self):
+        self.step('roster')['retrigger_failures'] = {'reviewer': 'old', 'step_a': 'keep'}
+        self.apply(check=[f('step_a', 'peer')])
+        self.assertEqual(self.step('roster')['retrigger_failures'], {'step_a': 'keep'})
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 # STORY-042 · Extract pure pass-outcome transitions into `ralph/state.py` and flatten `one_pass()`
 
-**Proposed** · Phase C · Depends on: [STORY-039](STORY-039.md), [STORY-041](STORY-041.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase C · Depends on: [STORY-039](STORY-039.md), [STORY-041](STORY-041.md) · [Feature 03.1](../FEATURE.md)
 
 Move the riskiest logic — tainted-pass handling, clean pass, check-contract halt, self-only failure, and cross-step retrigger with repeated-failure detection — into pure functions, so `Runner.one_pass()` becomes a short, flat sequence.
 

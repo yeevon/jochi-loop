@@ -9,7 +9,7 @@ import tempfile
 
 from ralph import checks, workspace
 from ralph import state as state_store
-from ralph.checks import failure_id
+from ralph.checks import failure_id  # re-exported: tests and callers import it from ralph.runner
 from ralph.state import PROGRESS, RUNS, STATE
 from ralph.agents import (
     load_agents,
@@ -250,158 +250,39 @@ class Runner:
             return
         state['step_id'] = step_id
         step = self.workflow['steps_by_id'][step_id]
-        step_state = state['steps'][step_id]
 
         state['passes'] += 1
         passes = state['passes']
         base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+        step_state = state['steps'][step_id]
         active_findings = list(step_state['retrigger_findings']) + list(step_state['findings'])
         message = self.invoke(self.prompt(step, active_findings), f'Pass {passes} ({step_id})')
 
-        guard_findings = []
-        check_rc = 0
-        halted, found, notices = workspace.enforce_paths(
+        halted, guard_findings, notices = workspace.enforce_paths(
             self.root, step_id, self.writable_globs(step), self.protected_globs()
         )
-        guard_findings.extend(found)
-        for notice in notices:
-            self.out(notice)
         blocker = None
         if not halted:
-            blocker, found, notices = workspace.inspect_blocker(self.root, step_id)
-            guard_findings.extend(found)
-            for notice in notices:
-                self.out(notice)
-        log_failure = None
-        outcome = 'pass'
+            blocker, found, more = workspace.inspect_blocker(self.root, step_id)
+            guard_findings = guard_findings + found
+            notices = notices + more
+        for notice in notices:
+            self.out(notice)
 
+        check_rc = 0
         if halted:
             state['stop_reason'] = halted
-            outcome = halted.replace(' ', '-')
-            log_failure = outcome
+            outcome = log_failure = halted.replace(' ', '-')
         elif blocker:
             state['stop_reason'] = 'blocked'
-            outcome = 'blocked'
-            log_failure = 'blocked'
+            outcome = log_failure = 'blocked'
         else:
             check_rc, check_findings = checks.run_check(self.root, step, timeout=self.timeout)
-            if guard_findings:
-                # Tainted pass: never retrigger upstream steps; record self-owned findings on active step only.
-                self_findings = guard_findings + [f for f in check_findings if f['owner'] == step_id]
-                step_state['status'] = 'needs_retry'
-                step_state['findings'] = self_findings
-                self_fid = failure_id(self_findings)
-                if self_fid == step_state['last_failure']:
-                    state['stop_reason'] = f'repeated {self_fid}'
-                else:
-                    step_state['last_failure'] = self_fid
-                outcome = self_fid
-                log_failure = self_fid
-            elif not check_findings:
-                for anc in self.workflow['ancestors'][step_id]:
-                    state['steps'][anc]['retrigger_failures'].pop(step_id, None)
-                step_state['status'] = 'passed'
-                step_state['findings'] = []
-                step_state['retrigger_findings'] = []
-                step_state['last_failure'] = None
-                outcome = 'pass'
-                log_failure = None
-            else:
-                bad_owners, allowed_list = checks.invalid_owners(
-                    step_id, self.workflow['ancestors'][step_id], check_findings
-                )
-                if bad_owners:
-                    bad_display = ', '.join(bad_owners)
-                    allowed_display = ', '.join(allowed_list)
-                    contract_msg = (
-                        f"Invalid finding owner(s) from step {step_id!r} check: {bad_display} "
-                        f'(allowed owners: {allowed_display})'
-                    )
-                    self.out(contract_msg)
-                    step_state['findings'] = [{
-                        'owner': step_id,
-                        'check': 'check-contract',
-                        'reason': contract_msg,
-                    }]
-                    state['stop_reason'] = 'check contract'
-                    outcome = 'check-contract'
-                    log_failure = f'check-contract ({contract_msg})'
-                else:
-                    by_owner = {}
-                    for item in check_findings:
-                        by_owner.setdefault(item['owner'], []).append(item)
-                    for anc in self.workflow['ancestors'][step_id]:
-                        if anc not in by_owner:
-                            state['steps'][anc]['retrigger_failures'].pop(step_id, None)
-
-                    upstream_owners = [
-                        anc for anc in self.workflow['ancestors'][step_id] if anc in by_owner
-                    ]
-                    self_findings = by_owner.get(step_id, [])
-                    pass_failure = failure_id(check_findings)
-                    outcome = pass_failure
-                    log_failure = pass_failure
-
-                    if not upstream_owners:
-                        step_state['status'] = 'needs_retry'
-                        step_state['findings'] = self_findings
-                        self_fid = failure_id(self_findings)
-                        state['step_id'] = self.next_ready_step()
-                        if self_fid == step_state['last_failure']:
-                            state['stop_reason'] = f'repeated {self_fid}'
-                        else:
-                            step_state['last_failure'] = self_fid
-                    else:
-                        invalidated = set()
-                        for upstream in upstream_owners:
-                            invalidated.update(self.workflow['descendants'][upstream])
-                        upstream_set = set(upstream_owners)
-
-                        for upstream in upstream_owners:
-                            up_state = state['steps'][upstream]
-                            up_state['status'] = 'needs_retry'
-                            up_state['retrigger_findings'] = by_owner[upstream]
-                            up_state['findings'] = []
-                            up_state['last_failure'] = None
-
-                        for dep_id in self.workflow['order']:
-                            if dep_id not in invalidated or dep_id in upstream_set:
-                                continue
-                            dep_state = state['steps'][dep_id]
-                            if dep_id == step_id and self_findings:
-                                dep_state['status'] = 'needs_retry'
-                                dep_state['findings'] = self_findings
-                                dep_state['retrigger_failures'] = {}
-                            else:
-                                dep_state['status'] = 'pending'
-                                dep_state['findings'] = []
-                                dep_state['retrigger_findings'] = []
-                                dep_state['last_failure'] = None
-                                dep_state['retrigger_failures'] = {}
-
-                        # Transition statuses and next ready step before evaluating repeated-failure stop.
-                        state['step_id'] = self.next_ready_step()
-
-                        repeated_fid = None
-                        for upstream in upstream_owners:
-                            up_fid = failure_id(by_owner[upstream])
-                            up_state = state['steps'][upstream]
-                            if up_fid == up_state['retrigger_failures'].get(step_id):
-                                if repeated_fid is None:
-                                    repeated_fid = up_fid
-                            else:
-                                up_state['retrigger_failures'][step_id] = up_fid
-
-                        if self_findings:
-                            self_fid = failure_id(self_findings)
-                            if self_fid == step_state['last_failure']:
-                                if repeated_fid is None:
-                                    repeated_fid = self_fid
-                            else:
-                                step_state['last_failure'] = self_fid
-
-                        if repeated_fid is not None:
-                            state['stop_reason'] = f'repeated {repeated_fid}'
+            outcome, log_failure, notice = state_store.apply_check_result(
+                state, self.workflow, step_id, guard_findings, check_findings
+            )
+            if notice:
+                self.out(notice)
 
         exit_code = check_rc if check_rc else (0 if outcome == 'pass' else 1)
         step_state['attempt_history'].append({
@@ -421,10 +302,8 @@ class Runner:
             state['stop_reason'] = 'limit'
         if state['stop_reason']:
             state['finished'] = True
-        state_store.save_state(self.root, self.state)
-        workspace.commit_pass(
-            self.root, f"ralph {self.state['run_id']} {step_id} pass {passes} {outcome}"
-        )
+        state_store.save_state(self.root, state)
+        workspace.commit_pass(self.root, f"ralph {state['run_id']} {step_id} pass {passes} {outcome}")
 
     # Run and dry-run
 

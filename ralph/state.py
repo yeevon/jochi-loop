@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from ralph import checks
+from ralph.checks import failure_id
 from ralph.workflow import Stop, load_json
 
 RALPH_DIR = Path('.ralph')
@@ -240,3 +242,130 @@ def prepare_resume_state(previous, resolved, agent_name):
     previous['finished'] = False
     previous['agent'] = agent_name
     return previous
+
+
+def apply_check_result(state, workflow, step_id, guard_findings, check_findings):
+    """Record one pass's outcome on `state`; return (outcome, log_failure, notice).
+
+    Mutates only `state`. `notice` is the check-contract message the caller should print, else None.
+    """
+    if guard_findings:
+        return _tainted_pass(state, step_id, guard_findings, check_findings)
+    if not check_findings:
+        return _clean_pass(state, workflow, step_id)
+    bad_owners, allowed = checks.invalid_owners(step_id, workflow['ancestors'][step_id], check_findings)
+    if bad_owners:
+        return _contract_halt(state, step_id, bad_owners, allowed)
+    return _failed_check(state, workflow, step_id, check_findings)
+
+
+def _tainted_pass(state, step_id, guard_findings, check_findings):
+    # A path or blocker violation never retriggers upstream: only self-owned findings are kept.
+    step_state = state['steps'][step_id]
+    self_findings = guard_findings + [f for f in check_findings if f['owner'] == step_id]
+    step_state['status'] = 'needs_retry'
+    step_state['findings'] = self_findings
+    self_fid = failure_id(self_findings)
+    if self_fid == step_state['last_failure']:
+        state['stop_reason'] = f'repeated {self_fid}'
+    else:
+        step_state['last_failure'] = self_fid
+    return self_fid, self_fid, None
+
+
+def _clean_pass(state, workflow, step_id):
+    step_state = state['steps'][step_id]
+    for anc in workflow['ancestors'][step_id]:
+        state['steps'][anc]['retrigger_failures'].pop(step_id, None)
+    step_state['status'] = 'passed'
+    step_state['findings'] = []
+    step_state['retrigger_findings'] = []
+    step_state['last_failure'] = None
+    return 'pass', None, None
+
+
+def _contract_halt(state, step_id, bad_owners, allowed):
+    message = (
+        f"Invalid finding owner(s) from step {step_id!r} check: {', '.join(bad_owners)} "
+        f"(allowed owners: {', '.join(allowed)})"
+    )
+    state['steps'][step_id]['findings'] = [{
+        'owner': step_id,
+        'check': 'check-contract',
+        'reason': message,
+    }]
+    state['stop_reason'] = 'check contract'
+    return 'check-contract', f'check-contract ({message})', message
+
+
+def _failed_check(state, workflow, step_id, check_findings):
+    step_state = state['steps'][step_id]
+    ancestors = workflow['ancestors'][step_id]
+    by_owner = {}
+    for item in check_findings:
+        by_owner.setdefault(item['owner'], []).append(item)
+    for anc in ancestors:
+        if anc not in by_owner:
+            state['steps'][anc]['retrigger_failures'].pop(step_id, None)
+
+    upstream_owners = [anc for anc in ancestors if anc in by_owner]
+    self_findings = by_owner.get(step_id, [])
+    pass_failure = failure_id(check_findings)
+
+    if not upstream_owners:
+        step_state['status'] = 'needs_retry'
+        step_state['findings'] = self_findings
+        self_fid = failure_id(self_findings)
+        if self_fid == step_state['last_failure']:
+            state['stop_reason'] = f'repeated {self_fid}'
+        else:
+            step_state['last_failure'] = self_fid
+        return pass_failure, pass_failure, None
+
+    invalidated = set()
+    for upstream in upstream_owners:
+        invalidated.update(workflow['descendants'][upstream])
+    upstream_set = set(upstream_owners)
+
+    for upstream in upstream_owners:
+        up_state = state['steps'][upstream]
+        up_state['status'] = 'needs_retry'
+        up_state['retrigger_findings'] = by_owner[upstream]
+        up_state['findings'] = []
+        up_state['last_failure'] = None
+
+    for dep_id in workflow['order']:
+        if dep_id not in invalidated or dep_id in upstream_set:
+            continue
+        dep_state = state['steps'][dep_id]
+        if dep_id == step_id and self_findings:
+            dep_state['status'] = 'needs_retry'
+            dep_state['findings'] = self_findings
+        else:
+            dep_state['status'] = 'pending'
+            dep_state['findings'] = []
+            dep_state['retrigger_findings'] = []
+            dep_state['last_failure'] = None
+        dep_state['retrigger_failures'] = {}
+
+    repeated_fid = None
+    for upstream in upstream_owners:
+        up_fid = failure_id(by_owner[upstream])
+        up_state = state['steps'][upstream]
+        if up_fid == up_state['retrigger_failures'].get(step_id):
+            if repeated_fid is None:
+                repeated_fid = up_fid
+        else:
+            up_state['retrigger_failures'][step_id] = up_fid
+
+    if self_findings:
+        self_fid = failure_id(self_findings)
+        if self_fid == step_state['last_failure']:
+            if repeated_fid is None:
+                repeated_fid = self_fid
+        else:
+            step_state['last_failure'] = self_fid
+
+    if repeated_fid is not None:
+        state['stop_reason'] = f'repeated {repeated_fid}'
+    return pass_failure, pass_failure, None
