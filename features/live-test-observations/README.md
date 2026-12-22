@@ -28,7 +28,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-01](F-01.md) | Check owners must be step ids | Fixed (7a22f45) | [D-03](../../LESSONS.md#d-03--jochi-owns-the-owner-rule) accepted (D-01 superseded) | [STORY-057](stories/STORY-057.md) |
 | [F-02](F-02.md) | No derived or per-step parameters | Open | | |
 | [F-03](F-03.md) | Review steps need a prompt file each | Open | | F-02 |
-| [F-04](F-04.md) | Checks run inside the agent session, so their writes fail the pass | Confirmed | [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) accepted (D-02 superseded) | [STORY-058](stories/STORY-058.md), [WATCH-011](../backlog/WATCH-011.md), F-08 |
+| [F-04](F-04.md) | Checks run inside the agent session, so their writes fail the pass | Fixed (c66aba7) | [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) accepted (D-02 superseded) | [STORY-058](stories/STORY-058.md), [WATCH-011](../backlog/WATCH-011.md), F-08 |
 | [F-05](F-05.md) | The dry run does not run check commands | Confirmed | | [WATCH-002](../backlog/WATCH-002.md) |
 | [F-06](F-06.md) | Shared write paths are repeated in every step | Open | | |
 | [F-07](F-07.md) | No run-start hook for preparing the working tree | Confirmed | | |

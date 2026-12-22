@@ -59,7 +59,7 @@ What remains for the trial: review checks still name `stage-N` explicitly, becau
 
 ### F-04 · Checks run inside the agent session, so their writes fail the pass
 
-**Status:** Implemented on branch `test-observation` ([STORY-058](features/live-test-observations/stories/STORY-058.md)), not committed
+**Status:** Fixed in c66aba7 ([STORY-058](features/live-test-observations/stories/STORY-058.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

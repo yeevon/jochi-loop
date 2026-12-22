@@ -1,6 +1,6 @@
 # STORY-058 · Checks may write; an agent's check run leaves no trace
 
-**Implemented** (not committed) · Origin: [F-04](../F-04.md) · Decision: [D-04](../../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts)
+**Implemented** (c66aba7) · Origin: [F-04](../F-04.md) · Decision: [D-04](../../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts)
 
 A check that writes receipts or baselines no longer fails the pass when the agent runs it. The runner's own check run is the authoritative one, and its writes are committed with the pass. Check authors need no convention or configuration.
 
