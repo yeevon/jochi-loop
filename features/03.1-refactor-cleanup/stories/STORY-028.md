@@ -1,6 +1,6 @@
 # STORY-028 · Add `dev/skills/testing/SKILL.md` for jochi-loop test conventions
 
-**Proposed** · Phase A · Depends on: [STORY-027](STORY-027.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase A · Depends on: [STORY-027](STORY-027.md) · [Feature 03.1](../FEATURE.md)
 
 Write an agent-neutral testing skill so every agent adding Phase B characterization tests and Phase C unit tests follows the same rules.
 
