@@ -1,6 +1,6 @@
 # STORY-039 · Extract `ralph/workspace.py` for workdir-parameterized git and path enforcement
 
-**Proposed** · Phase C · Depends on: [STORY-038](STORY-038.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase C · Depends on: [STORY-038](STORY-038.md) · [Feature 03.1](../FEATURE.md)
 
 Move git operations, change detection, revert, path enforcement, and blocker inspection out of `Runner` into functions that take an explicit `workdir`, so single-tree runs and Feature 04's isolated worktrees share one implementation.
 

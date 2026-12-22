@@ -5,13 +5,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
 
+from ralph import workspace
 from ralph.agents import (
     load_agents,
     render_agent_invocation,
@@ -22,7 +21,6 @@ from ralph.workflow import (
     load_json,
     load_workflow,
     loads_json,
-    matches_any,
     normalize_workflow_ref,
     parse_params,
     resolve_workflow,
@@ -37,7 +35,6 @@ RUNNER_PROTECTED = ('.ralph/**', '.ralph')
 COMMON_WRITES = ('blocked.json',)
 DEFAULT_LIMIT = 20
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
-_RUN_NUM = re.compile(r'^run-(\d+)$')
 
 
 def failure_id(findings):
@@ -69,80 +66,6 @@ class Runner:
         self.agent_name = None
         self.agent_entry = None
         self.state = None
-
-    # Paths and git
-
-    def git(self, *args, check=True):
-        result = subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, text=True)
-        if check and result.returncode:
-            raise Stop('git failed: ' + ' '.join(args) + ' ' + result.stderr.strip())
-        return result.stdout
-
-    def changed(self):
-        """Every changed, added or deleted path relative to the repository root."""
-        paths = set()
-        entries = self.git('status', '--porcelain=v1', '-z', '-uall').split('\0')
-        expect_orig = False
-        skip_orig = False
-        for entry in entries:
-            if expect_orig:
-                if entry:
-                    paths.add(entry)
-                expect_orig = False
-                continue
-            if skip_orig:
-                skip_orig = False
-                continue
-            if not entry:
-                continue
-            code, path = entry[:2], entry[3:]
-            paths.add(path)
-            if 'R' in code:
-                expect_orig = True
-            elif 'C' in code:
-                skip_orig = True
-        return sorted(paths)
-
-    def revert(self, paths):
-        head_out = self.git('ls-tree', '-r', '--name-only', 'HEAD', check=False)
-        head_tracked = set(head_out.splitlines())
-        staged_out = self.git('ls-files', check=False)
-        staged = set(staged_out.splitlines())
-        untracked = [p for p in paths if p not in head_tracked]
-        tracked = [p for p in paths if p in head_tracked]
-        for path in sorted(untracked, key=len, reverse=True):
-            if path in staged:
-                self.git('rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', path, check=False)
-            target = self.root / path
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
-            else:
-                target.unlink(missing_ok=True)
-            parent = target.parent
-            while parent != self.root and parent.exists():
-                try:
-                    parent.rmdir()
-                except OSError:
-                    break
-                parent = parent.parent
-        for path in tracked:
-            self.git('checkout', 'HEAD', '--', path)
-
-    def next_run_id(self):
-        used = set()
-        runs_dir = self.root / RUNS
-        if runs_dir.is_dir():
-            for entry in runs_dir.iterdir():
-                match = _RUN_NUM.match(entry.name)
-                if match:
-                    used.add(int(match.group(1)))
-        branches = self.git('branch', '--list', 'ralph/run-*', '--format=%(refname:short)', check=False)
-        for line in branches.splitlines():
-            name = line.strip().removeprefix('ralph/')
-            match = _RUN_NUM.match(name)
-            if match:
-                used.add(int(match.group(1)))
-        return f'run-{max(used, default=0) + 1:03d}'
 
     # State and workflow configuration
 
@@ -571,72 +494,6 @@ class Runner:
 
     # Pass handling
 
-    def enforce_paths(self, step, findings):
-        """Revert disallowed edits. Return a stop reason when protected files changed."""
-        changed = self.changed()
-        protected_patterns = self.protected_globs()
-        protected_hits = [p for p in changed if matches_any(p, protected_patterns)]
-        if protected_hits:
-            self.revert(changed)
-            self.out('Reverted pass that changed checks: ' + ', '.join(protected_hits))
-            return 'checks modified'
-
-        writable_patterns = self.writable_globs(step)
-        outside = [p for p in changed if not matches_any(p, writable_patterns)]
-        if outside:
-            self.revert(outside)
-            self.out(f"Reverted paths outside step {step['id']}: {', '.join(outside)}")
-            findings.append({
-                'owner': step['id'],
-                'check': 'paths',
-                'reason': 'Wrote outside writable paths: ' + ', '.join(outside),
-            })
-        return None
-
-    def inspect_blocker(self, step, findings):
-        path = self.root / 'blocked.json'
-        if not path.is_file():
-            return None
-
-        def reject(problem):
-            self.revert(['blocked.json'])
-            self.out(f"Reverted invalid blocked.json in step {step['id']}: {problem}")
-            findings.append({
-                'owner': step['id'],
-                'check': 'blocked',
-                'reason': (
-                    f'Invalid blocked.json ({problem}); expected a JSON object with '
-                    'non-empty owner, reason, and evidence list'
-                ),
-            })
-            return None
-
-        try:
-            data = load_json(path)
-        except (OSError, ValueError) as exc:
-            return reject(str(exc))
-        if not isinstance(data, dict):
-            return reject('root must be a JSON object')
-        owner = data.get('owner')
-        reason = data.get('reason')
-        evidence = data.get('evidence')
-        if not isinstance(owner, str) or not owner.strip():
-            return reject("missing non-empty 'owner'")
-        if not isinstance(reason, str) or not reason.strip():
-            return reject("missing non-empty 'reason'")
-        if (
-            not isinstance(evidence, list)
-            or not evidence
-            or not all(isinstance(item, str) and item.strip() for item in evidence)
-        ):
-            return reject("missing non-empty 'evidence' list of strings")
-        return data
-
-    def commit(self, step_id, passes, outcome):
-        self.git('add', '-A')
-        subject = f"ralph {self.state['run_id']} {step_id} pass {passes} {outcome}"
-        self.git('commit', '-q', '--allow-empty', '-m', subject)
-
     def log(self, step_id, passes, exit_code, failure, base):
         progress = self.root / PROGRESS
         progress.parent.mkdir(parents=True, exist_ok=True)
@@ -670,14 +527,24 @@ class Runner:
 
         state['passes'] += 1
         passes = state['passes']
-        base = self.git('rev-parse', 'HEAD').strip()
+        base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
         active_findings = list(step_state['retrigger_findings']) + list(step_state['findings'])
         message = self.invoke(self.prompt(step, active_findings), f'Pass {passes} ({step_id})')
 
         guard_findings = []
         check_rc = 0
-        halted = self.enforce_paths(step, guard_findings)
-        blocker = None if halted else self.inspect_blocker(step, guard_findings)
+        halted, found, notices = workspace.enforce_paths(
+            self.root, step_id, self.writable_globs(step), self.protected_globs()
+        )
+        guard_findings.extend(found)
+        for notice in notices:
+            self.out(notice)
+        blocker = None
+        if not halted:
+            blocker, found, notices = workspace.inspect_blocker(self.root, step_id)
+            guard_findings.extend(found)
+            for notice in notices:
+                self.out(notice)
         log_failure = None
         outcome = 'pass'
 
@@ -830,7 +697,9 @@ class Runner:
         if state['stop_reason']:
             state['finished'] = True
         self.save()
-        self.commit(step_id, passes, outcome)
+        workspace.commit_pass(
+            self.root, f"ralph {self.state['run_id']} {step_id} pass {passes} {outcome}"
+        )
 
     # Run and dry-run
 
@@ -859,7 +728,7 @@ class Runner:
         return wf_ref, resolved, agents_cfg, agent_name, agent_entry
 
     def start(self):
-        if self.changed():
+        if workspace.changed_paths(self.root):
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
         previous = self.load_state()
         if self.resume:
@@ -869,7 +738,7 @@ class Runner:
                     f"Run {previous['run_id']} already reached pass limit "
                     f"({previous['passes']} >= {self.limit})"
                 )
-            self.git('switch', '-q', previous['branch'])
+            workspace.git(self.root, 'switch', '-q', previous['branch'])
             if previous.get('stop_reason') == 'blocked' and (self.root / 'blocked.json').exists():
                 raise Stop(
                     f"Run {previous['run_id']} stopped on blocked.json; "
@@ -900,9 +769,9 @@ class Runner:
 
         self.workflow_ref, self.workflow = self._prepare_config(None)
         self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(None)
-        run_id = self.next_run_id()
+        run_id = workspace.next_run_id(self.root, RUNS)
         branch = f'ralph/{run_id}'
-        self.git('switch', '-q', '-c', branch)
+        workspace.git(self.root, 'switch', '-q', '-c', branch)
         steps_state = {sid: self._new_step_state() for sid in self.workflow['order']}
         self.state = {
             'run_id': run_id,
@@ -943,7 +812,7 @@ class Runner:
         else:
             wf_ref, resolved = self._prepare_config(None)
             agents_cfg, agent_name, agent_entry = self._prepare_agent(None)
-            run_id = self.next_run_id()
+            run_id = workspace.next_run_id(self.root, RUNS)
             branch = f'ralph/{run_id}'
 
         self.workflow_ref = wf_ref
