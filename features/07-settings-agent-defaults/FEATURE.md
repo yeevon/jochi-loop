@@ -1,6 +1,6 @@
-# Feature 06 · Layered settings and agent defaults
+# Feature 07 · Layered settings and agent defaults
 
-**Proposed** · Depends on: [Feature 05](../05-quick-run/FEATURE.md) · [Feature index](../README.md)
+**Proposed** · Depends on: [Feature 06](../06-quick-run/FEATURE.md) · [Feature index](../README.md)
 
 As a user, I want to choose my default agent and common run options once, for my machine or for one repository, so a run needs no flags beyond the task, while anyone who needs full control can still configure everything.
 
@@ -23,9 +23,9 @@ The bundled `agents.json` defines several agents with one default. A user of a d
 
 ## Out of scope
 
-- Generating workflow files ([Feature 07](../07-init-scaffold/FEATURE.md)).
+- Generating workflow files ([Feature 08](../08-init-scaffold/FEATURE.md)).
 - Per-step model or tier routing ([I-001](../IDEAS.md#i-001--per-step-model-or-tier-routing)).
-- Installers or putting `ralph` on the user's `PATH`.
+- Installers or putting `jochi-loop` on the user's `PATH`.
 
 ## Exit criteria
 

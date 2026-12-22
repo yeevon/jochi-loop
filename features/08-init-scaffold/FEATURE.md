@@ -1,16 +1,16 @@
-# Feature 07 · `ralph init` starter workflows
+# Feature 08 · `jochi-loop init` starter workflows
 
-**Proposed** · Optional · Depends on: [Feature 06](../06-settings-agent-defaults/FEATURE.md) · [Feature index](../README.md)
+**Proposed** · Optional · Depends on: [Feature 07](../07-settings-agent-defaults/FEATURE.md) · [Feature index](../README.md)
 
 As a user who has outgrown the quick run, I want to generate a working starter workflow in my repository, so I can customize steps, prompts, and checks from something that already passes `--dry-run`, instead of writing them from scratch.
 
 ## Context
 
-The bundled examples (`examples/two-step/`, `examples/diamond/`) show the workflow format, but adopting one means copying files by hand and renaming paths. This feature is optional: if a README pointer to the examples proves enough, it can be dropped.
+The bundled examples (`examples/two-step/`, `examples/diamond/`) show the workflow format, but adopting one means copying files by hand and renaming paths. This feature is optional: if the agent setup guide from [Feature 05](../05-rename-and-docs/FEATURE.md) (`skills/jochi-setup/`) or a README pointer to the examples proves enough, it can be dropped.
 
 ## Scope
 
-- `tools/ralph init [--template NAME]` writes starter files into the current repository:
+- `tools/jochi-loop init [--template NAME]` writes starter files into the current repository:
   - templates: `single` (one step with a prompt and a `text`-format check, matching the quick run), `two-step` (linear), and `diamond` (concurrent specialists and a reviewer), built from the existing examples;
   - files: `workflow.json`, `prompts/`, and `checks/`.
 - Refuses to overwrite existing files and refuses outside a git repository. It never commits.
