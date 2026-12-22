@@ -10,6 +10,10 @@
 
 After every real agent test run, inspect `git log --format=%s <base>..HEAD` on the `ralph/<run_id>` branch and verify that **every** commit since the branch base starts with `ralph <run_id> ` (matching the number of recorded passes) and that zero non-runner commits exist.
 
+## Concurrent mode
+
+With `--max-workers` above 1, this case is tracked as [BUG-016](../04-concurrent-isolation/bugs/BUG-016.md), where checking `HEAD` against the batch's base commit is cheap and exact. This item still covers single-tree runs.
+
 ## Condition to address
 
 Only automate in the runner if real runs show an agent committing on its own (or otherwise advancing `HEAD` during a pass).
