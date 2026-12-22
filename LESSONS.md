@@ -80,6 +80,8 @@ What remains for the trial: review checks still name `stage-N` explicitly, becau
 
 Remaining risk: an agent that ignores the prompt and runs the bare check command hits F-04 again.
 
+Live test (2026-12-22): confirmed on goblin with a stand-in agent and a real Codex run (stage 0 and stage 1 each passed on their first pass, no `paths` findings). A bare check still fails as before. Follow-ups found: [F-15](features/live-test-observations/F-15.md) (tracked non-ASCII names are deleted instead of restored, a defect in `revert_paths` that predates F-04), [F-16](features/live-test-observations/F-16.md) (a killed check leaves its writes), and [F-17](features/live-test-observations/F-17.md) (`--timeout` does not bound `--run-check`). A check that runs `git add` also leaves the file staged.
+
 ### F-12, F-13 · Owner names: typos become labels; labels are not sanitized
 
 **Status:** Fixed in 64ca1af ([STORY-059](features/live-test-observations/stories/STORY-059.md))
