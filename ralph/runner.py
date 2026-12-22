@@ -959,8 +959,15 @@ class Runner:
         if resolved['params']:
             params_str = ', '.join(f'{k}={v}' for k, v in resolved['params'].items())
             lines.append(f'Parameters: {params_str}')
-        for idx, step in enumerate(resolved['steps']):
-            lines.append(f"Step {idx + 1}: {step['id']}")
+        for idx, sid in enumerate(resolved['order']):
+            step = resolved['steps_by_id'][sid]
+            if self.resume:
+                status = previous['steps'][sid]['status']
+                lines.append(f'Step {idx + 1}: {sid} [{status}]')
+            else:
+                lines.append(f'Step {idx + 1}: {sid}')
+            after_str = ', '.join(step['after']) if step['after'] else 'none'
+            lines.append(f'  after: {after_str}')
             lines.append(f"  prompt: {step['prompt']}")
             lines.append('  writes: ' + ', '.join(step['writes']))
             lines.append(f"  check: {step['check']}")
