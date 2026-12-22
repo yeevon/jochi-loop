@@ -285,6 +285,33 @@ class AgentMessageAndTimeoutTests(unittest.TestCase):
         self.assertEqual(state['steps']['step1']['attempt_history'][0]['exit_code'], 0)
 
 
+class LaunchFailureTests(unittest.TestCase):
+    def test_agent_executable_removed_after_validation_stops_with_a_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            with patch.dict(os.environ, h.env()):
+                runner = h.runner(agent='stdin_stdout')
+                runner.start()
+                (h.bin / 'stub-agent').unlink()
+                with self.assertRaisesRegex(ralph.Stop, "Agent executable not found for 'stdin_stdout': stub-agent"):
+                    runner.one_pass()
+
+    def test_agent_cwd_removed_after_validation_stops_with_a_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            config = json.loads((h.root / 'agents.json').read_text(encoding='utf-8'))
+            config['agents']['stdin_stdout']['cwd'] = str(Path(tmp) / 'agent-cwd')
+            custom = Path(tmp) / 'custom-agents.json'
+            custom.write_text(json.dumps(config), encoding='utf-8')
+            (Path(tmp) / 'agent-cwd').mkdir()
+            with patch.dict(os.environ, h.env()):
+                runner = h.runner(agent='stdin_stdout', agents=str(custom))
+                runner.start()
+                (Path(tmp) / 'agent-cwd').rmdir()
+                with self.assertRaisesRegex(ralph.Stop, "Agent 'stdin_stdout' working directory 'cwd' not found"):
+                    runner.one_pass()
+
+
 class BlockerAndStopRuleTests(unittest.TestCase):
     VALID_BLOCKER = {'owner': 'step1', 'reason': 'Input missing', 'evidence': ['looked at prompts/step1.md']}
 

@@ -95,6 +95,20 @@ On a dedicated `refactor/03.1-cleanup` branch cut from `main` after Phase B. Str
 | [STORY-044 · Add root `README.md`, module docstrings, and fix CLI usage drift](stories/STORY-044.md) | STORY-043 |
 | [STORY-045 · Verify refactor parity, run real diamond smoke test, and merge](stories/STORY-045.md) | STORY-044 |
 
+## Remaining uncovered lines (Phase B baseline)
+
+Recorded from `python3 -B dev/coverage.py --save dev/coverage-baseline.json` at the end of Phase B (line numbers are for `ralph/runner.py` before Phase C):
+
+| Lines | Reason |
+| --- | --- |
+| `runner.py` 980-1015 (`main()`, `__main__`) | Exercised only through `tools/ralph` subprocesses, which `trace` cannot see. |
+| `runner.py` 438 (lazy `_prepare_agent` in `invoke()`) | No public entry point reaches it: `start()` and `dry_run()` always set `agent_entry`. Remove in STORY-043. |
+| `runner.py` 924-926 (pass-limit check in `run()`) | Unreachable: `start()` raises first on resume and a fresh run starts at 0 passes. Remove in STORY-043. |
+| `runner.py` 279 (non-object root in `_validate_steps_state`) | Duplicate of the guard in `_validate_resumable`, which always runs first. Remove in STORY-043. |
+| `check.py` (whole module) | Run as a script by the gate command, not imported by tests. |
+
+Pinned behavior worth a human decision (not filed as bugs): a valid `blocked.json` committed before a fresh run still costs one agent pass before the run stops `blocked` (`BlockerAndStopRuleTests`).
+
 ## Bugs
 
 *None yet. Defects exposed by Phase B characterization tests are recorded here.*

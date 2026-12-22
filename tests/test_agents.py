@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ralph import agents as ralph_agents
 from ralph import workflow as wf
@@ -205,6 +206,46 @@ class AgentsConfigTests(unittest.TestCase):
             self.assertEqual(rendered_cmd[0], str(good_bin.resolve()))
             self.assertEqual(rendered_cwd, str(sub_dir.resolve()))
             self.assertTrue(os.access(good_bin, os.X_OK))
+
+
+class AgentsPathResolutionTests(unittest.TestCase):
+    def test_explicit_path_resolution_order_and_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            root.mkdir()
+            elsewhere = Path(tmp) / 'cwd'
+            elsewhere.mkdir()
+            (elsewhere / 'cwd-agents.json').write_text('{}', encoding='utf-8')
+            (root / 'repo-agents.json').write_text('{}', encoding='utf-8')
+            previous = Path.cwd()
+            os.chdir(elsewhere)
+            try:
+                self.assertEqual(
+                    ralph_agents.resolve_agents_path(root, 'repo-agents.json'),
+                    (root / 'repo-agents.json').resolve(),
+                )
+                # Pinned: a relative path missing under the repo falls back to the current directory.
+                self.assertEqual(
+                    ralph_agents.resolve_agents_path(root, 'cwd-agents.json'),
+                    (elsewhere / 'cwd-agents.json').resolve(),
+                )
+                for bad, message in (
+                    ('', 'Agents config path must be a non-empty string'),
+                    ('missing.json', 'Agents config file not found: missing.json'),
+                ):
+                    with self.subTest(spec=bad):
+                        with self.assertRaises(wf.Stop) as caught:
+                            ralph_agents.resolve_agents_path(root, bad)
+                        self.assertEqual(str(caught.exception), message)
+            finally:
+                os.chdir(previous)
+
+    def test_missing_bundled_agents_config_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / 'no-agents.json'
+            with patch.object(ralph_agents, 'BUNDLED_AGENTS', missing):
+                with self.assertRaisesRegex(wf.Stop, 'Bundled agents config file not found'):
+                    ralph_agents.resolve_agents_path(tmp)
 
 
 class SkillAndRunnerNeutralityTests(unittest.TestCase):

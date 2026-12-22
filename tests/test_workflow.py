@@ -367,6 +367,7 @@ class GlobCompilationTests(unittest.TestCase):
             ('a/b/c', '**', True),
             ('a/b', 'a/**/b', True),  # '**' in the middle may match zero directories
             ('a/x/y/b', 'a/**/b', True),
+            ('a/x/b', 'a/**/**/b', True),  # consecutive '**' segments collapse
             ('ax/b', 'a/**/b', False),
             ('a', 'a/**', False),
             ('a/b', 'a/**', True),
@@ -380,6 +381,65 @@ class GlobCompilationTests(unittest.TestCase):
 
     def test_matches_any_is_false_for_no_patterns(self):
         self.assertFalse(wf.matches_any('a', []))
+
+
+class SchemaAndParameterGuardTests(unittest.TestCase):
+    def load(self, content):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'workflow.json').write_text(
+                content if isinstance(content, str) else json.dumps(content), encoding='utf-8'
+            )
+            return wf.load_workflow(tmp)
+
+    def test_workflow_schema_errors_have_exact_messages(self):
+        step = {'id': 's', 'prompt': 'p.md', 'writes': ['o.json'], 'check': 'true'}
+        cases = [
+            ('root not object', '[]', 'Workflow workflow.json must be a JSON object'),
+            ('parameters not list', {'parameters': 'x', 'steps': [step]}, "Workflow 'parameters' must be a list of parameter names"),
+            ('parameter not string', {'parameters': [1], 'steps': [step]}, 'Invalid parameter name in workflow: 1'),
+            ('parameter bad name', {'parameters': ['1x'], 'steps': [step]}, "Invalid parameter name in workflow: '1x'"),
+            ('parameter duplicate', {'parameters': ['a', 'a'], 'steps': [step]}, "Duplicate parameter name in workflow: 'a'"),
+            ('protected not list', {'protected': 'x', 'steps': [step]}, "Workflow 'protected' must be a list of path globs"),
+            ('steps missing', {}, "Workflow 'steps' must be a non-empty list of step objects"),
+            ('steps empty', {'steps': []}, "Workflow 'steps' must be a non-empty list of step objects"),
+            ('step not object', {'steps': ['x']}, "Workflow 'steps[0]' must be an object"),
+        ]
+        for label, content, message in cases:
+            with self.subTest(label):
+                with self.assertRaises(wf.Stop) as caught:
+                    self.load(content)
+                self.assertEqual(str(caught.exception), message)
+
+    def test_param_parsing_errors_and_mapping_input(self):
+        self.assertEqual(wf.parse_params(None), {})
+        self.assertEqual(wf.parse_params({'a': 1}), {'a': '1'})
+        cases = [
+            (['a=1', 'a=2'], "Duplicate --param 'a'"),
+            (['=v'], "Invalid parameter name '' in --param '=v'"),
+            (['1x=v'], "Invalid parameter name '1x' in --param '1x=v'"),
+            ([5], 'Invalid --param 5: expected KEY=VALUE'),
+        ]
+        for raw, message in cases:
+            with self.subTest(raw=raw):
+                with self.assertRaises(wf.Stop) as caught:
+                    wf.parse_params(raw)
+                self.assertEqual(str(caught.exception), message)
+
+    def test_placeholder_format_specs_are_rejected_and_known_substitution_without_values_is_identity(self):
+        with self.assertRaisesRegex(wf.Stop, r'Invalid placeholder \{item:>5\} in ctx'):
+            wf.substitute('{item:>5}', ['item'], None, context='ctx')
+        with self.assertRaisesRegex(wf.Stop, r'Invalid placeholder \{item!r\} in ctx'):
+            wf.substitute('{item!r}', ['item'], None, context='ctx')
+        self.assertEqual(wf.substitute_known('keep {x}', {}), 'keep {x}')
+
+    def test_workflow_refs_outside_the_root_stay_absolute_and_dot_slash_paths_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            root.mkdir()
+            outside = Path(tmp) / 'other.json'
+            self.assertEqual(wf.normalize_workflow_ref(root, str(outside)), str(outside.resolve()))
+            self.assertEqual(wf.normalize_workflow_ref(root, 'sub/../workflow.json'), 'workflow.json')
+        self.assertTrue(wf.match_path('./a/b.json', 'a/*.json'))
 
 
 class PromptRenderingTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 # STORY-038 · Save coverage baseline, document remaining gaps, and file WATCH-006
 
-**Proposed** · Phase B · Depends on: [STORY-034](STORY-034.md), [STORY-035](STORY-035.md), [STORY-036](STORY-036.md), [STORY-037](STORY-037.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase B · Depends on: [STORY-034](STORY-034.md), [STORY-035](STORY-035.md), [STORY-036](STORY-036.md), [STORY-037](STORY-037.md) · [Feature 03.1](../FEATURE.md)
 
 Close Phase B by freezing the coverage baseline Phase C must not regress, explaining every line still unexecuted, and recording the one resume edge case found during analysis.
 
