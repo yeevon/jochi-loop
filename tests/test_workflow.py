@@ -61,7 +61,12 @@ class WorkflowValidationTests(unittest.TestCase):
             loaded = wf.load_workflow(tmp)
             self.assertEqual(loaded['parameters'], ['day'])
             self.assertEqual([s['id'] for s in loaded['steps']], ['roster', 'details'])
+            self.assertEqual(loaded['steps'][0]['after'], [])
             self.assertEqual(loaded['steps'][1]['after'], ['roster'])
+            self.assertEqual(loaded['order'], ['roster', 'details'])
+            self.assertEqual(loaded['ancestors'], {'roster': [], 'details': ['roster']})
+            self.assertEqual(loaded['descendants'], {'roster': ['details'], 'details': []})
+            self.assertEqual(set(loaded['steps_by_id'].keys()), {'roster', 'details'})
 
     def test_missing_workflow_raises_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,6 +105,167 @@ class WorkflowValidationTests(unittest.TestCase):
             self.write_wf(tmp, {'steps': [dict(base_step, writes=[])]})
             with self.assertRaisesRegex(wf.Stop, 'non-empty list'):
                 wf.load_workflow(tmp)
+
+    def test_valid_dag_topologies_tie_breaking_and_resolved_metadata(self):
+        def step(sid, after=None):
+            data = {
+                'id': sid,
+                'prompt': f'prompts/{sid}.md',
+                'writes': [f'out/{{topic}}/{sid}.json'],
+                'check': f'python3 checks/{sid}.py {{topic}}',
+            }
+            if after is not None:
+                data['after'] = after
+            return data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prompts').mkdir()
+            for name in ('roster', 'step_a', 'step_b', 'reviewer', 'r1', 'r2', 'j1', 'j2'):
+                (root / f'prompts/{name}.md').write_text(f'Work on {name} for {{topic}}.\n', encoding='utf-8')
+
+            # 1. Omitted after preserves declared order.
+            self.write_wf(root, {'parameters': ['topic'], 'steps': [step('r2'), step('r1')]})
+            omitted = wf.load_workflow(root)
+            self.assertEqual(omitted['order'], ['r2', 'r1'])
+            self.assertEqual(omitted['ancestors'], {'r2': [], 'r1': []})
+            self.assertEqual(omitted['descendants'], {'r2': [], 'r1': []})
+
+            # 2. Out-of-order diamond: steps stay in declared order, order uses Kahn + declaration tie-break.
+            self.write_wf(root, {
+                'parameters': ['topic'],
+                'steps': [
+                    step('reviewer', ['step_a', 'step_b']),
+                    step('step_b', ['roster']),
+                    step('roster'),
+                    step('step_a', ['roster']),
+                ],
+            })
+            diamond = wf.load_workflow(root)
+            self.assertEqual([s['id'] for s in diamond['steps']], ['reviewer', 'step_b', 'roster', 'step_a'])
+            self.assertEqual(diamond['order'], ['roster', 'step_b', 'step_a', 'reviewer'])
+            self.assertEqual(diamond['ancestors'], {
+                'roster': [],
+                'step_b': ['roster'],
+                'step_a': ['roster'],
+                'reviewer': ['roster', 'step_b', 'step_a'],
+            })
+            self.assertEqual(diamond['descendants'], {
+                'roster': ['step_b', 'step_a', 'reviewer'],
+                'step_b': ['reviewer'],
+                'step_a': ['reviewer'],
+                'reviewer': [],
+            })
+
+            resolved = wf.resolve_workflow(root, diamond, {'topic': 'lantern'})
+            self.assertEqual(resolved['order'], ['roster', 'step_b', 'step_a', 'reviewer'])
+            self.assertEqual(resolved['ancestors'], diamond['ancestors'])
+            self.assertEqual(resolved['descendants'], diamond['descendants'])
+            self.assertEqual(
+                resolved['steps_by_id']['step_a']['writes'],
+                ['out/lantern/step_a.json'],
+            )
+            self.assertIs(resolved['steps_by_id']['reviewer'], resolved['steps'][0])
+
+            # 3. Multi-root graph.
+            self.write_wf(root, {
+                'parameters': ['topic'],
+                'steps': [
+                    step('j1', ['r1', 'r2']),
+                    step('r1'),
+                    step('j2', ['r2']),
+                    step('r2'),
+                ],
+            })
+            multi = wf.load_workflow(root)
+            self.assertEqual(multi['order'], ['r1', 'r2', 'j1', 'j2'])
+            self.assertEqual(multi['ancestors']['j1'], ['r1', 'r2'])
+            self.assertEqual(multi['descendants']['r2'], ['j1', 'j2'])
+
+    def test_invalid_after_types_duplicates_unknown_and_cycles_rejected(self):
+        def step(sid, after=None):
+            data = {
+                'id': sid,
+                'prompt': 'p.md',
+                'writes': [f'out/{sid}.json'],
+                'check': 'true',
+            }
+            if after is not None:
+                data['after'] = after
+            return data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_cases = [
+                ([step('a', None)], None),
+                ([dict(step('a'), after=None)], "'after' must be a list"),
+                ([step('a', 'b')], "'after' must be a list"),
+                ([step('a', 123)], "'after' must be a list"),
+                ([step('a', [''])], "Step 'a' 'after\\[0\\]' must be a non-empty string"),
+                ([step('a', ['   '])], "Step 'a' 'after\\[0\\]' must be a non-empty string"),
+                ([step('a', [42])], "Step 'a' 'after\\[0\\]' must be a non-empty string"),
+                ([step('a'), step('b', ['a', 'a'])], "Duplicate dependency 'a' in step 'b'"),
+                ([step('a', ['ghost'])], "Step 'a' depends on unknown step 'ghost'"),
+                ([step('self_step', ['self_step'])], 'Dependency cycle detected.*self_step -> self_step'),
+                ([step('a', ['b']), step('b', ['a'])], 'Dependency cycle detected.*a.*b'),
+                (
+                    [step('a', ['c']), step('b', ['a']), step('c', ['b'])],
+                    'Dependency cycle detected.*a.*b.*c',
+                ),
+                (
+                    [step('valid_root'), step('cyc1', ['cyc2']), step('cyc2', ['cyc1']), step('tail', ['cyc2'])],
+                    'Dependency cycle detected.*cyc1 -> cyc2 -> cyc1',
+                ),
+            ]
+            for steps, pattern in bad_cases:
+                self.write_wf(tmp, {'steps': steps})
+                if pattern is None:
+                    loaded = wf.load_workflow(tmp)
+                    self.assertEqual(loaded['order'], ['a'])
+                else:
+                    with self.assertRaisesRegex(wf.Stop, pattern):
+                        wf.load_workflow(tmp)
+
+    def test_after_entries_are_literal_step_ids_without_parameter_substitution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prompts').mkdir()
+            (root / 'prompts/p.md').write_text('Prompt.\n', encoding='utf-8')
+
+            # '{target}' does not match step 'alpha' even when --param target=alpha exists.
+            self.write_wf(root, {
+                'parameters': ['target'],
+                'steps': [
+                    {'id': 'alpha', 'prompt': 'prompts/p.md', 'writes': ['out/a.json'], 'check': 'true'},
+                    {
+                        'id': 'beta',
+                        'after': ['{target}'],
+                        'prompt': 'prompts/p.md',
+                        'writes': ['out/b.json'],
+                        'check': 'true',
+                    },
+                ],
+            })
+            with self.assertRaisesRegex(wf.Stop, r"Step 'beta' depends on unknown step '\{target\}'"):
+                wf.load_workflow(root)
+
+            # Literal match with braces stays literal after resolve_workflow().
+            self.write_wf(root, {
+                'parameters': ['target'],
+                'steps': [
+                    {'id': 'raw_{target}', 'prompt': 'prompts/p.md', 'writes': ['out/a.json'], 'check': 'true'},
+                    {
+                        'id': 'beta',
+                        'after': ['raw_{target}'],
+                        'prompt': 'prompts/p.md',
+                        'writes': ['out/{target}.json'],
+                        'check': 'true',
+                    },
+                ],
+            })
+            loaded = wf.load_workflow(root)
+            resolved = wf.resolve_workflow(root, loaded, {'target': 'alpha'})
+            self.assertEqual(resolved['steps_by_id']['beta']['after'], ['raw_{target}'])
+            self.assertEqual(resolved['order'], ['raw_{target}', 'beta'])
 
 
 class ParameterAndPlaceholderTests(unittest.TestCase):
@@ -202,6 +368,9 @@ class PromptRenderingTests(unittest.TestCase):
             self.assertIn('out/apple.json', first_prompt)
             self.assertIn('python3 checks/verify.py out/apple.json', first_prompt)
             self.assertIn('blocked.json', first_prompt)
+            self.assertIn('owned by `extract`', first_prompt)
+            self.assertIn('retriggers that upstream step', first_prompt)
+            self.assertIn('never suppress upstream findings', first_prompt)
             self.assertIn('None.', first_prompt)
             for term in ('revision', 'preflight', '.agents/skills', 'evaluation/'):
                 self.assertNotIn(term, first_prompt)

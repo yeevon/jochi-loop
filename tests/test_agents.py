@@ -268,7 +268,7 @@ class SkillAndRunnerNeutralityTests(unittest.TestCase):
         for term in forbidden_terms:
             self.assertNotIn(term, lowered, f'Forbidden reference {term!r} found in SKILL.md')
 
-        for required in ('tools/ralph', 'writes', 'protected', '.ralph/**', 'check', 'blocked.json'):
+        for required in ('tools/ralph', 'writes', 'protected', '.ralph/**', 'check', 'blocked.json', 'upstream', 'retrigger'):
             self.assertIn(required, body, f'Expected {required!r} in SKILL.md body')
 
 

@@ -227,8 +227,25 @@ class Harness:
         return ralph.Runner(self.root, **options)
 
     def run(self, **options):
+        resume = bool(options.get('resume'))
+        prev_passes = self.state()['passes'] if (resume and (self.root / '.ralph/state.json').is_file()) else 0
+        pre_head = self.git('rev-parse', 'HEAD').strip() if resume else None
+        base_head = self.git('rev-parse', 'HEAD').strip()
         with patch.dict(os.environ, self.env()):
-            return self.runner(**options).run()
+            state = self.runner(**options).run()
+        branch_base = pre_head if resume else base_head
+        delta_passes = state['passes'] - prev_passes
+        subjects = [
+            line for line in self.git('log', '--format=%s', f"{branch_base}..{state['branch']}").splitlines()
+            if line
+        ]
+        assert len(subjects) == delta_passes, (
+            f"Expected {delta_passes} runner commit(s) on {state['branch']}, got {len(subjects)}: {subjects}"
+        )
+        prefix = f"ralph {state['run_id']} "
+        for subj in subjects:
+            assert subj.startswith(prefix), f'Non-runner commit detected on {state["branch"]}: {subj!r}'
+        return state
 
     def dry_run(self, **options):
         with patch.dict(os.environ, self.env()):
