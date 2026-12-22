@@ -10,274 +10,14 @@ import unittest
 from unittest.mock import patch
 
 from ralph import runner as ralph
+from tests.harness import CHECK_SCRIPT, REPO_ROOT, STUB, TOOLS_RALPH, RepoHarness
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-TOOLS_RALPH = REPO_ROOT / 'tools/ralph'
-
-STUB = '''#!{python}
-import json, os, sys
-from pathlib import Path
-
-args = sys.argv[1:]
-name = 'unknown'
-root = Path.cwd()
-prompt_mode = 'stdin'
-prompt = None
-out_file = None
-to_stdout = False
-
-i = 0
-while i < len(args):
-    tok = args[i]
-    if tok == '--name':
-        name = args[i + 1]
-        i += 2
-    elif tok == '-C':
-        root = Path(args[i + 1])
-        i += 2
-    elif tok == '--prompt-arg':
-        prompt_mode = 'arg'
-        prompt = args[i + 1]
-        i += 2
-    elif tok == '--prompt-file':
-        prompt_mode = 'file'
-        prompt = Path(args[i + 1]).read_text(encoding='utf-8')
-        i += 2
-    elif tok == '-o':
-        out_file = Path(args[i + 1])
-        i += 2
-    elif tok == '--stdout':
-        to_stdout = True
-        i += 1
-    else:
-        i += 1
-
-stdin_text = sys.stdin.read()
-if prompt_mode == 'stdin':
-    prompt = stdin_text
-
-log = Path(os.environ['STUB_LOG'])
-with log.open('a', encoding='utf-8') as stream:
-    stream.write(json.dumps(dict(
-        agent=name,
-        args=args,
-        cwd=str(Path.cwd()),
-        prompt_mode=prompt_mode,
-        stdin=stdin_text,
-        prompt=prompt,
-    )) + '\\n')
-
-calls = sum(1 for _ in log.open(encoding='utf-8'))
-actions = json.loads(Path(os.environ['STUB_ACTIONS']).read_text(encoding='utf-8'))
-action = actions[calls - 1] if calls <= len(actions) else {{}}
-for path, content in action.get('write', {{}}).items():
-    target = root / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content if isinstance(content, str) else json.dumps(content), encoding='utf-8')
-for path in action.get('delete', []):
-    (root / path).unlink(missing_ok=True)
-
-message = action.get('message', 'Completed pass.\\n')
-if 'stderr' in action:
-    sys.stderr.write(action['stderr'])
-if out_file is not None and message is not None:
-    out_file.write_text(message, encoding='utf-8')
-if to_stdout and message is not None:
-    sys.stdout.write(message)
-sys.exit(action.get('exit', 0))
-'''
-
-CHECK_SCRIPT = '''import json, os, sys
-from pathlib import Path
-
-step_id = sys.argv[1]
-target = Path(sys.argv[2])
-queue_file = os.environ.get('CHECK_QUEUE')
-if queue_file and Path(queue_file).is_file():
-    queue = json.loads(Path(queue_file).read_text(encoding='utf-8'))
-    if queue:
-        entry = queue.pop(0)
-        Path(queue_file).write_text(json.dumps(queue), encoding='utf-8')
-        if 'stderr' in entry:
-            sys.stderr.write(entry['stderr'])
-        if 'raw_stdout' in entry:
-            sys.stdout.write(entry['raw_stdout'])
-        elif 'findings' in entry:
-            sys.stdout.write(json.dumps(entry['findings']))
-        sys.exit(entry.get('exit', 0))
-
-if not target.is_file():
-    print(json.dumps([{"owner": step_id, "check": "exists", "reason": f"Missing {target.as_posix()}"}]))
-    sys.exit(1)
-data = json.loads(target.read_text(encoding='utf-8'))
-if not data.get('ok'):
-    print(json.dumps([{"owner": step_id, "check": "content", "reason": data.get('error', 'ok is not true')}]))
-    sys.exit(1)
-sys.exit(0)
-'''
-
-
-class Harness:
-    """Disposable target git repository with a 2-step workflow, real check subprocess, and stub agents."""
-
-    def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None, agents=None):
-        self.tmp = Path(tmp)
-        self.root = self.tmp / 'target-repo'
-        self.bin = self.tmp / 'bin'
-        self.log = self.tmp / 'calls.jsonl'
-        self.actions_file = self.tmp / 'actions.json'
-        self.queue_file = self.tmp / 'check_queue.json'
-
-        (self.root / 'prompts').mkdir(parents=True)
-        (self.root / 'checks').mkdir(parents=True)
-        (self.root / 'prompts/step1.md').write_text('Produce out/{item}/one.json with ok=true.\n', encoding='utf-8')
-        (self.root / 'prompts/step2.md').write_text('Produce out/{item}/two.json with ok=true.\n', encoding='utf-8')
-        (self.root / 'checks/verify.py').write_text(CHECK_SCRIPT, encoding='utf-8')
-
-        default_wf = {
-            'parameters': ['item'],
-            'protected': ['checks/**', 'prompts/**', 'workflow.json', 'agents.json'],
-            'steps': [
-                {
-                    'id': 'step1',
-                    'prompt': 'prompts/step1.md',
-                    'writes': ['out/{item}/*.json'],
-                    'check': f'{sys.executable} checks/verify.py step1 out/{{item}}/one.json',
-                },
-                {
-                    'id': 'step2',
-                    'prompt': 'prompts/step2.md',
-                    'writes': ['out/{item}/two.json'],
-                    'check': f'{sys.executable} checks/verify.py step2 out/{{item}}/two.json',
-                },
-            ],
-        }
-        (self.root / 'workflow.json').write_text(json.dumps(workflow or default_wf, indent=2), encoding='utf-8')
-
-        default_agents = {
-            'agents': {
-                'stdin_file': {
-                    'command': ['stub-agent', '--name', 'stdin_file', '-C', '{workdir}', '-o', '{message_file}'],
-                },
-                'stdin_stdout': {
-                    'command': ['stub-agent', '--name', 'stdin_stdout', '--stdout'],
-                    'cwd': '{workdir}',
-                },
-                'arg_stdout': {
-                    'command': ['stub-agent', '--name', 'arg_stdout', '--prompt-arg', '{prompt}', '--stdout'],
-                    'cwd': '{workdir}',
-                },
-                'file_stdout': {
-                    'command': ['stub-agent', '--name', 'file_stdout', '--prompt-file', '{prompt_file}', '--stdout'],
-                    'cwd': '{workdir}',
-                },
-            },
-            'default_agent': 'stdin_file',
-        }
-        (self.root / 'agents.json').write_text(json.dumps(agents or default_agents, indent=2), encoding='utf-8')
-
-        self.bin.mkdir()
-        stub = self.bin / 'stub-agent'
-        stub.write_text(STUB.format(python=sys.executable), encoding='utf-8')
-        stub.chmod(0o755)
-
-        self.git('init', '-q')
-        self.git('config', 'user.name', 'test')
-        self.git('config', 'user.email', 'test@example.invalid')
-        self.git('add', '-A')
-        self.git('commit', '-q', '-m', 'initial')
-        self.base_sha = self.git('rev-parse', 'HEAD').strip()
-        self.run_bases = {}
-
-        self.script(actions)
-        if check_queue is not None:
-            self.set_checks(check_queue)
-
-    def git(self, *args):
-        return subprocess.run(
-            ['git', '-C', str(self.root), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-
-    def script(self, actions):
-        self.actions_file.write_text(json.dumps(list(actions)), encoding='utf-8')
-
-    def set_checks(self, queue):
-        self.queue_file.write_text(json.dumps(list(queue)), encoding='utf-8')
-
-    def calls(self):
-        if not self.log.is_file():
-            return []
-        return [json.loads(line) for line in self.log.read_text(encoding='utf-8').splitlines()]
-
-    def env(self):
-        env = {
-            'STUB_LOG': str(self.log),
-            'STUB_ACTIONS': str(self.actions_file),
-            'PATH': f"{self.bin}:{os.environ.get('PATH', '')}",
-        }
-        if self.queue_file.is_file():
-            env['CHECK_QUEUE'] = str(self.queue_file)
-        return env
-
-    def runner(self, **options):
-        if not options.get('resume') and 'params' not in options:
-            options['params'] = ['item=alpha']
-        options.setdefault('out', lambda _: None)
-        return ralph.Runner(self.root, **options)
-
-    def assert_runner_commits(self, state=None, *, base=None, manual_subjects=()):
-        st = state or self.state()
-        ref_base = base or self.run_bases.get(st['run_id'], self.base_sha)
-        subjects = [
-            line for line in self.git('log', '--format=%s', f"{ref_base}..{st['branch']}").splitlines()
-            if line
-        ]
-        remaining = list(subjects)
-        for allowed in manual_subjects:
-            if allowed not in remaining:
-                raise AssertionError(
-                    f"Expected manual commit {allowed!r} on {st['branch']}, got {subjects}"
-                )
-            remaining.remove(allowed)
-        if len(remaining) != st['passes']:
-            raise AssertionError(
-                f"Expected {st['passes']} runner commit(s) on {st['branch']} from {ref_base[:12]}, "
-                f'got {len(remaining)}: {subjects}'
-            )
-        prefix = f"ralph {st['run_id']} "
-        for subj in remaining:
-            if not subj.startswith(prefix):
-                raise AssertionError(f"Non-runner commit detected on {st['branch']}: {subj!r}")
-        return subjects
-
-    def run(self, *, manual_subjects=(), **options):
-        resume = bool(options.get('resume'))
-        pre_start_head = None if resume else self.git('rev-parse', 'HEAD').strip()
-        with patch.dict(os.environ, self.env()):
-            state = self.runner(**options).run()
-        if not resume:
-            self.run_bases[state['run_id']] = pre_start_head
-        self.assert_runner_commits(state, manual_subjects=manual_subjects)
-        return state
-
-    def dry_run(self, **options):
-        with patch.dict(os.environ, self.env()):
-            return self.runner(**options).dry_run()
-
-    def state(self):
-        return json.loads((self.root / '.ralph/state.json').read_text(encoding='utf-8'))
-
-    def subjects(self):
-        return self.git('log', '--format=%s').splitlines()
 
 
 class ExternalCheckTests(unittest.TestCase):
     def test_exit_zero_advances_and_completes_two_step_workflow(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'out/alpha/one.json': {'ok': True}}, 'message': 'Step 1 done.\n'},
                 {'write': {'out/alpha/two.json': {'ok': True}}, 'message': 'Step 2 done.\n'},
             ])
@@ -293,7 +33,7 @@ class ExternalCheckTests(unittest.TestCase):
 
     def test_agent_claim_never_overrides_failing_check(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(
+            h = RepoHarness(
                 tmp,
                 actions=[{'message': 'All checks pass. Everything is complete!'}] * 2,
                 check_queue=[
@@ -310,7 +50,7 @@ class ExternalCheckTests(unittest.TestCase):
 
     def test_non_json_or_empty_failing_check_output_recorded_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(
+            h = RepoHarness(
                 tmp,
                 check_queue=[
                     {'exit': 2, 'raw_stdout': 'Traceback: boom\n', 'stderr': 'ValueError: bad'},
@@ -332,7 +72,7 @@ class ExternalCheckTests(unittest.TestCase):
         self.assertEqual(ralph.failure_id(f1 + f2), ralph.failure_id(f2 + f1))
 
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(
+            h = RepoHarness(
                 tmp,
                 check_queue=[
                     {'exit': 1, 'findings': f1},
@@ -357,7 +97,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     msg1 = f'Finished step 1 via {agent_name}.\n'
                     msg2 = f'Finished step 2 via {agent_name}.\n'
-                    h = Harness(tmp, actions=[
+                    h = RepoHarness(tmp, actions=[
                         {'write': {'out/alpha/one.json': {'ok': True}}, 'message': msg1},
                         {'write': {'out/alpha/two.json': {'ok': True}}, 'message': msg2},
                     ])
@@ -395,7 +135,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
 
     def test_stdout_agent_falls_back_to_stderr_when_stdout_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {
                     'write': {'out/alpha/one.json': {'ok': True}},
                     'message': '',
@@ -412,7 +152,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
 
     def test_unknown_agent_and_missing_executable_fail_before_branch_creation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp)
+            h = RepoHarness(tmp)
             initial_branch = h.git('branch', '--show-current').strip()
 
             with self.assertRaisesRegex(ralph.Stop, r"Unknown agent 'nonexistent'.*stdin_file"):
@@ -436,7 +176,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
 
     def test_missing_cwd_rejected_before_branch_creation_and_relative_command_runs_in_subdir_cwd(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'out/alpha/one.json': {'ok': True}}, 'message': 'Subdir pass 1.\n'},
                 {'write': {'out/alpha/two.json': {'ok': True}}, 'message': 'Subdir pass 2.\n'},
             ])
@@ -481,7 +221,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
 class PathEnforcementTests(unittest.TestCase):
     def test_editing_protected_file_reverts_all_and_halts(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[{
+            h = RepoHarness(tmp, actions=[{
                 'write': {
                     'checks/verify.py': 'import sys; sys.exit(0)\n',
                     'out/alpha/one.json': {'ok': True},
@@ -495,7 +235,7 @@ class PathEnforcementTests(unittest.TestCase):
 
     def test_editing_ralph_state_halts_with_checks_modified(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[{
+            h = RepoHarness(tmp, actions=[{
                 'write': {'.ralph/state.json': '{"forged": true}'},
             }])
             state = h.run(limit=5)
@@ -506,7 +246,7 @@ class PathEnforcementTests(unittest.TestCase):
 
     def test_outside_writes_and_nested_single_star_reverted_while_valid_writes_kept(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[{
+            h = RepoHarness(tmp, actions=[{
                 'write': {
                     'out/alpha/one.json': {'ok': True},
                     'out/alpha/nested/extra.json': {'stray': True},
@@ -530,14 +270,14 @@ class PathEnforcementTests(unittest.TestCase):
             'evidence': ['Checked repository root and prompts/step1.md'],
         }
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[{'write': {'blocked.json': blocker}}])
+            h = RepoHarness(tmp, actions=[{'write': {'blocked.json': blocker}}])
             state = h.run(limit=5)
             self.assertEqual(state['stop_reason'], 'blocked')
             self.assertEqual(state['passes'], 1)
             self.assertTrue((h.root / 'blocked.json').is_file())
 
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'blocked.json': {'owner': 'step1', 'reason': 'incomplete', 'evidence': []}}},
             ])
             state = h.run(limit=1)
@@ -551,7 +291,7 @@ class PathEnforcementTests(unittest.TestCase):
             'evidence': ['Checked prompts/step1.md and input paths'],
         }
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'stray.txt': 'attempt 1'}},
                 {'write': {'stray.txt': 'attempt 2', 'blocked.json': blocker}},
             ])
@@ -564,7 +304,7 @@ class PathEnforcementTests(unittest.TestCase):
 
     def test_invalid_blocked_json_reverted_and_rejected_even_when_step_output_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {
                     'write': {
                         'out/alpha/one.json': {'ok': True},
@@ -585,14 +325,14 @@ class PathEnforcementTests(unittest.TestCase):
 class StateHistoryAndResumeTests(unittest.TestCase):
     def test_refuse_dirty_tree_and_missing_prompt_file(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp)
+            h = RepoHarness(tmp)
             (h.root / 'dirty.txt').write_text('uncommitted', encoding='utf-8')
             with self.assertRaisesRegex(ralph.Stop, 'Uncommitted'):
                 h.run()
             self.assertEqual(h.calls(), [])
 
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp)
+            h = RepoHarness(tmp)
             h.git('rm', '-q', 'prompts/step2.md')
             h.git('commit', '-q', '-m', 'remove step2 prompt')
             with self.assertRaisesRegex(ralph.Stop, 'Missing prompt file'):
@@ -601,7 +341,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 
     def test_atomic_state_commits_and_progress_alignment(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'out/alpha/one.json': {'ok': False, 'error': 'first defect'}}},
                 {'write': {'out/alpha/one.json': {'ok': True}}},
                 {'write': {'out/alpha/two.json': {'ok': True}}},
@@ -647,7 +387,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 
     def test_repeated_failure_stops_immediately(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(
+            h = RepoHarness(
                 tmp,
                 check_queue=[
                     {'exit': 1, 'findings': [{'owner': 'step1', 'check': 'schema', 'reason': 'bad v1'}]},
@@ -661,7 +401,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 
     def test_resume_restores_params_and_rejects_conflicts(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'out/alpha/one.json': {'ok': True}}},
                 {'write': {'out/alpha/two.json': {'ok': True}}},
             ])
@@ -704,7 +444,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 
     def test_cross_agent_resume_after_limit_skips_completed_step_and_logs_both_agents(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'out/alpha/one.json': {'ok': True}}, 'message': 'Agent A step 1.\n'},
                 {'write': {'out/alpha/two.json': {'ok': True}}, 'message': 'Agent B step 2.\n'},
             ])
@@ -744,7 +484,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 
     def test_cross_agent_resume_after_repeated_failure_clears_failure_and_keeps_findings(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(
+            h = RepoHarness(
                 tmp,
                 actions=[
                     {'write': {'out/alpha/one.json': {'ok': False, 'error': 'missing count'}}},
@@ -775,7 +515,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             'evidence': ['Checked prompts/step1.md'],
         }
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'blocked.json': blocker}},
                 {'write': {'out/alpha/one.json': {'ok': True}}},
                 {'write': {'out/alpha/two.json': {'ok': True}}},
@@ -809,7 +549,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 class DryRunAndCliTests(unittest.TestCase):
     def test_dry_run_previews_agent_command_template_and_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp)
+            h = RepoHarness(tmp)
             preview = h.dry_run(agent='arg_stdout')
             self.assertIn('Run run-001 · branch ralph/run-001 · workflow workflow.json', preview)
             self.assertIn(
@@ -831,50 +571,24 @@ class DryRunAndCliTests(unittest.TestCase):
 
     def test_cli_wrapper_runs_and_resumes_across_agents_in_external_target_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = Harness(tmp, actions=[
+            h = RepoHarness(tmp, actions=[
                 {'write': {'out/beta/one.json': {'ok': True}}, 'message': 'Done 1.\n'},
                 {'write': {'out/beta/two.json': {'ok': True}}, 'message': 'Done 2.\n'},
             ])
-            env = dict(os.environ, **h.env())
-
-            dry = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--param', 'item=beta', '--agent', 'file_stdout', '--dry-run'],
-                cwd=h.root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            dry = h.cli('--param', 'item=beta', '--agent', 'file_stdout', '--dry-run')
             self.assertEqual(dry.returncode, 0, dry.stderr)
             self.assertIn('Agent: file_stdout · command: stub-agent --name file_stdout --prompt-file {prompt_file} --stdout', dry.stdout)
             self.assertIn('out/beta/one.json', dry.stdout)
 
-            bad = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--dry-run'],
-                cwd=h.root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            bad = h.cli('--dry-run')
             self.assertEqual(bad.returncode, 1)
             self.assertIn('Missing required parameter', bad.stderr)
 
-            part1 = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--param', 'item=beta', '--agent', 'stdin_file', '--limit', '1'],
-                cwd=h.root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            part1 = h.cli('--param', 'item=beta', '--agent', 'stdin_file', '--limit', '1')
             self.assertEqual(part1.returncode, 1)
             self.assertEqual(h.state()['stop_reason'], 'limit')
 
-            part2 = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--resume', '--agent', 'stdin_stdout', '--limit', '3'],
-                cwd=h.root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            part2 = h.cli('--resume', '--agent', 'stdin_stdout', '--limit', '3')
             self.assertEqual(part2.returncode, 0, part2.stderr)
             self.assertEqual(h.state()['stop_reason'], 'complete')
             self.assertEqual(h.state()['agent'], 'stdin_stdout')

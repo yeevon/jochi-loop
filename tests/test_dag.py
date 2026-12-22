@@ -11,211 +11,14 @@ import unittest
 from unittest.mock import patch
 
 from ralph import runner as ralph
-from tests.test_runner import CHECK_SCRIPT, REPO_ROOT, STUB, TOOLS_RALPH
-
-
-def diamond_workflow(*, reverse_declared=False):
-    roster = {
-        'id': 'roster',
-        'prompt': 'prompts/roster.md',
-        'writes': ['out/{topic}/roster.json'],
-        'check': f'{sys.executable} checks/verify.py roster out/{{topic}}/roster.json',
-    }
-    step_a = {
-        'id': 'step_a',
-        'after': ['roster'],
-        'prompt': 'prompts/step_a.md',
-        'writes': ['out/{topic}/part_a.json'],
-        'check': f'{sys.executable} checks/verify.py step_a out/{{topic}}/part_a.json',
-    }
-    step_b = {
-        'id': 'step_b',
-        'after': ['roster'],
-        'prompt': 'prompts/step_b.md',
-        'writes': ['out/{topic}/part_b.json'],
-        'check': f'{sys.executable} checks/verify.py step_b out/{{topic}}/part_b.json',
-    }
-    reviewer = {
-        'id': 'reviewer',
-        'after': ['step_a', 'step_b'],
-        'prompt': 'prompts/reviewer.md',
-        'writes': ['out/{topic}/review.json'],
-        'check': f'{sys.executable} checks/verify.py reviewer out/{{topic}}/review.json',
-    }
-    steps = (
-        [reviewer, step_b, roster, step_a]
-        if reverse_declared
-        else [roster, step_a, step_b, reviewer]
-    )
-    return {
-        'parameters': ['topic'],
-        'protected': ['checks/**', 'prompts/**', 'workflow.json', 'agents.json'],
-        'steps': steps,
-    }
-
-
-class DagHarness:
-    """Disposable target git repository with a 4-step diamond DAG workflow and stub agents."""
-
-    def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None, reverse_declared=False):
-        self.tmp = Path(tmp)
-        self.root = self.tmp / 'diamond-repo'
-        self.bin = self.tmp / 'bin'
-        self.log = self.tmp / 'calls.jsonl'
-        self.actions_file = self.tmp / 'actions.json'
-        self.queue_file = self.tmp / 'check_queue.json'
-
-        (self.root / 'prompts').mkdir(parents=True)
-        (self.root / 'checks').mkdir(parents=True)
-        for sid, target in (
-            ('roster', 'roster.json'),
-            ('step_a', 'part_a.json'),
-            ('step_b', 'part_b.json'),
-            ('reviewer', 'review.json'),
-        ):
-            (self.root / f'prompts/{sid}.md').write_text(
-                f'Complete {sid}: write out/{{topic}}/{target} with ok=true.\n',
-                encoding='utf-8',
-            )
-        (self.root / 'checks/verify.py').write_text(CHECK_SCRIPT, encoding='utf-8')
-
-        wf_data = workflow or diamond_workflow(reverse_declared=reverse_declared)
-        (self.root / 'workflow.json').write_text(json.dumps(wf_data, indent=2), encoding='utf-8')
-
-        agents = {
-            'agents': {
-                'stdin_file': {
-                    'command': ['stub-agent', '--name', 'stdin_file', '-C', '{workdir}', '-o', '{message_file}'],
-                },
-                'stdin_stdout': {
-                    'command': ['stub-agent', '--name', 'stdin_stdout', '--stdout'],
-                    'cwd': '{workdir}',
-                },
-                'arg_stdout': {
-                    'command': ['stub-agent', '--name', 'arg_stdout', '--prompt-arg', '{prompt}', '--stdout'],
-                    'cwd': '{workdir}',
-                },
-                'file_stdout': {
-                    'command': ['stub-agent', '--name', 'file_stdout', '--prompt-file', '{prompt_file}', '--stdout'],
-                    'cwd': '{workdir}',
-                },
-            },
-            'default_agent': 'stdin_file',
-        }
-        (self.root / 'agents.json').write_text(json.dumps(agents, indent=2), encoding='utf-8')
-
-        self.bin.mkdir()
-        stub = self.bin / 'stub-agent'
-        stub.write_text(STUB.format(python=sys.executable), encoding='utf-8')
-        stub.chmod(0o755)
-
-        self.git('init', '-q')
-        self.git('config', 'user.name', 'test')
-        self.git('config', 'user.email', 'test@example.invalid')
-        self.git('add', '-A')
-        self.git('commit', '-q', '-m', 'initial')
-        self.base_sha = self.git('rev-parse', 'HEAD').strip()
-
-        self.script(actions)
-        if check_queue is not None:
-            self.set_checks(check_queue)
-
-    def git(self, *args):
-        return subprocess.run(
-            ['git', '-C', str(self.root), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-
-    def script(self, actions):
-        self.actions_file.write_text(json.dumps(list(actions)), encoding='utf-8')
-
-    def set_checks(self, queue):
-        self.queue_file.write_text(json.dumps(list(queue)), encoding='utf-8')
-
-    def calls(self):
-        if not self.log.is_file():
-            return []
-        return [json.loads(line) for line in self.log.read_text(encoding='utf-8').splitlines()]
-
-    def called_steps(self):
-        out = []
-        for call in self.calls():
-            first_line = call['prompt'].splitlines()[0]
-            # "# Ralph pass · Step <step_id>"
-            out.append(first_line.split('Step ', 1)[1].strip())
-        return out
-
-    def env(self):
-        env = {
-            'STUB_LOG': str(self.log),
-            'STUB_ACTIONS': str(self.actions_file),
-            'PATH': f"{self.bin}:{os.environ.get('PATH', '')}",
-        }
-        if self.queue_file.is_file():
-            env['CHECK_QUEUE'] = str(self.queue_file)
-        return env
-
-    def runner(self, **options):
-        if not options.get('resume') and 'params' not in options:
-            options['params'] = ['topic=lantern']
-        options.setdefault('out', lambda _: None)
-        return ralph.Runner(self.root, **options)
-
-    def assert_runner_commits(self, testcase, state=None, *, base=None, expected_passes=None):
-        st = state or self.state()
-        ref_base = base or self.base_sha
-        count = st['passes'] if expected_passes is None else expected_passes
-        subjects = [
-            line for line in self.git('log', '--format=%s', f"{ref_base}..{st['branch']}").splitlines()
-            if line
-        ]
-        testcase.assertEqual(
-            len(subjects),
-            count,
-            f"Expected {count} runner commits on {st['branch']}, found {len(subjects)}: {subjects}",
-        )
-        prefix = f"ralph {st['run_id']} "
-        for subject in subjects:
-            testcase.assertTrue(
-                subject.startswith(prefix),
-                f"Non-runner commit detected on {st['branch']}: {subject!r}",
-            )
-        return subjects
-
-    def run(self, testcase=None, *, audit_full_branch=True, **options):
-        resume = bool(options.get('resume'))
-        prev_passes = self.state()['passes'] if (resume and (self.root / '.ralph/state.json').is_file()) else 0
-        pre_head = self.git('rev-parse', 'HEAD').strip()
-        with patch.dict(os.environ, self.env()):
-            state = self.runner(**options).run()
-        if testcase is not None:
-            if audit_full_branch:
-                self.assert_runner_commits(testcase, state)
-            else:
-                self.assert_runner_commits(
-                    testcase,
-                    state,
-                    base=pre_head,
-                    expected_passes=state['passes'] - prev_passes,
-                )
-        return state
-
-    def dry_run(self, **options):
-        with patch.dict(os.environ, self.env()):
-            return self.runner(**options).dry_run()
-
-    def state(self):
-        return json.loads((self.root / '.ralph/state.json').read_text(encoding='utf-8'))
+from tests.harness import REPO_ROOT, TOOLS_RALPH, RepoHarness, diamond_workflow
 
 
 class DagSchedulingAndStateTests(unittest.TestCase):
     def test_reverse_declared_diamond_schedules_in_topological_order_and_persists_attempt_history(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
-                reverse_declared=True,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(reverse_declared=True),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_b.json': {'ok': True}}},
@@ -247,7 +50,7 @@ class DagSchedulingAndStateTests(unittest.TestCase):
                 self.assertIsNone(r.next_ready_step())
 
             state = h.state()
-            h.assert_runner_commits(self, state)
+            h.assert_runner_commits(state)
             self.assertEqual(state['stop_reason'], 'complete')
             self.assertTrue(state['finished'])
             self.assertIsNone(state['step_id'])
@@ -276,8 +79,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
             'reason': 'Set peer_tag to "lantern-sync" in part_a.json',
         }
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True, 'v': 1}}},
@@ -295,7 +98,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     {'exit': 0},
                 ],
             )
-            state = h.run(self, limit=10)
+            state = h.run(limit=10)
             self.assertEqual(state['stop_reason'], 'complete')
             self.assertEqual(state['passes'], 6)
             self.assertEqual(
@@ -317,8 +120,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
         r1 = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Missing peer_tag sync-9'}
         c1 = {'owner': 'step_a', 'check': 'schema', 'reason': 'Missing summary field'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -364,7 +167,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 r.one_pass()  # Pass 8: reviewer passes
 
             final = h.state()
-            h.assert_runner_commits(self, final)
+            h.assert_runner_commits(final)
             self.assertEqual(final['stop_reason'], 'complete')
             self.assertEqual(final['passes'], 8)
             prompt_after_c1 = h.calls()[5]['prompt']
@@ -379,8 +182,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
         fb1 = {'owner': 'step_b', 'check': 'tag-b-1', 'reason': 'Fix tag B1'}
         fb2 = {'owner': 'step_b', 'check': 'tag-b-2', 'reason': 'Fix tag B2'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -437,7 +240,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 r.one_pass()  # Pass 9: reviewer
 
             final = h.state()
-            h.assert_runner_commits(self, final)
+            h.assert_runner_commits(final)
             self.assertEqual(final['stop_reason'], 'complete')
             self.assertEqual(
                 h.called_steps(),
@@ -453,8 +256,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
         rev_self = {'owner': 'reviewer', 'check': 'rev-schema', 'reason': 'Bad review format'}
         root_blame = {'owner': 'roster', 'check': 'missing-aspect', 'reason': 'Aspect list incomplete'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -493,7 +296,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     r.one_pass()
 
             final = h.state()
-            h.assert_runner_commits(self, final)
+            h.assert_runner_commits(final)
             self.assertEqual(final['stop_reason'], 'complete')
             self.assertEqual(final['passes'], 9)
 
@@ -529,7 +332,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
         hb1 = {'owner': 'step_b', 'check': 'b-align', 'reason': 'step_b needs alignment'}
         ha1 = {'owner': 'step_a', 'check': 'a-root', 'reason': 'step_a missing root field'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
+            h = RepoHarness(
                 tmp,
                 workflow=tier_wf,
                 actions=[
@@ -572,7 +375,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     r.one_pass()
 
             final = h.state()
-            h.assert_runner_commits(self, final)
+            h.assert_runner_commits(final)
             self.assertEqual(final['passes'], 9)
             self.assertEqual(final['stop_reason'], 'repeated ' + ralph.failure_id([hb1]))
             self.assertEqual(final['step_id'], 'step_b')
@@ -618,8 +421,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
             with self.subTest(case=label):
                 with tempfile.TemporaryDirectory() as tmp:
                     out_lines = []
-                    h = DagHarness(
-                        tmp,
+                    h = RepoHarness(
+                        tmp, workflow=diamond_workflow(),
                         actions=[
                             {'write': {'out/lantern/roster.json': {'ok': True}}},
                             {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -628,7 +431,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                         ],
                         check_queue=queue,
                     )
-                    state = h.run(self, limit=10, out=out_lines.append)
+                    state = h.run(limit=10, out=out_lines.append)
                     self.assertEqual(state['stop_reason'], 'check contract')
                     self.assertTrue(state['finished'])
                     self.assertEqual(state['passes'], expected_passes)
@@ -643,7 +446,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     self.assertIn('check-contract', progress)
                     self.assertIn(bad_owner, progress)
                     self.assertIn(allowed_text, progress)
-                    subjects = h.assert_runner_commits(self, state)
+                    subjects = h.assert_runner_commits(state)
                     self.assertEqual(
                         subjects[0],
                         f"ralph {state['run_id']} {failing_step} pass {expected_passes} check-contract",
@@ -653,8 +456,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
         # BUG-009: Resume after stop_reason == 'check contract' resumes halted step and completes cleanly.
         valid_retrigger = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Set peer_tag to sync-ok'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -672,7 +475,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     {'exit': 1, 'findings': [{'owner': 'ghost', 'check': 'bad', 'reason': 'typo in owner'}]},
                 ],
             )
-            halted = h.run(self, agent='stdin_file', limit=10)
+            halted = h.run(agent='stdin_file', limit=10)
             self.assertEqual(halted['stop_reason'], 'check contract')
             self.assertTrue(halted['finished'])
             self.assertEqual(halted['passes'], 4)
@@ -684,7 +487,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 {'exit': 0},  # pass 6: step_a fixes peer_tag
                 {'exit': 0},  # pass 7: reviewer approves
             ])
-            resumed = h.run(self, resume=True, agent='arg_stdout', limit=10)
+            resumed = h.run(resume=True, agent='arg_stdout', limit=10)
             self.assertEqual(resumed['stop_reason'], 'complete')
             self.assertTrue(resumed['finished'])
             self.assertEqual(resumed['passes'], 7)
@@ -703,8 +506,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
 
         # 1. Tainted passes (paths violation + invalid blocked.json) skip upstream retriggering.
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -722,7 +525,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     {'exit': 1, 'findings': [up_finding]},
                 ],
             )
-            state = h.run(self, limit=5)
+            state = h.run(limit=5)
             self.assertEqual(state['stop_reason'], 'limit')
             self.assertEqual(state['step_id'], 'reviewer')
             self.assertEqual(state['steps']['step_a']['status'], 'passed')
@@ -731,8 +534,8 @@ class CrossStepRetriggerTests(unittest.TestCase):
 
         # 2. Clean mixed self + upstream findings route upstream AND preserve reviewer self-findings.
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -766,7 +569,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 r.one_pass()  # pass 6: reviewer runs with preserved self_finding and passes
 
             final = h.state()
-            h.assert_runner_commits(self, final)
+            h.assert_runner_commits(final)
             self.assertEqual(final['stop_reason'], 'complete')
             self.assertIn('reviewer · format · Missing summary note', h.calls()[5]['prompt'])
 
@@ -776,8 +579,8 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
         f1 = {'owner': 'step_a', 'check': 'schema', 'reason': 'Bad field v1'}
         f2 = {'owner': 'step_a', 'check': 'schema', 'reason': 'Bad field v2'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[{'write': {'out/lantern/roster.json': {'ok': True}}}] + [{}] * 4,
                 check_queue=[
                     {'exit': 0},
@@ -785,7 +588,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                     {'exit': 1, 'findings': [f2]},
                 ],
             )
-            state = h.run(self, limit=10)
+            state = h.run(limit=10)
             self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([f1]))
             self.assertEqual(state['passes'], 3)
             self.assertEqual(state['step_id'], 'step_a')
@@ -796,8 +599,8 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
         fa_repeat = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Still missing peer_tag'}
         fb_new = {'owner': 'step_b', 'check': 'extra', 'reason': 'New issue on step_b'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -816,7 +619,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                     {'exit': 1, 'findings': [fa_repeat, fb_new]},
                 ],
             )
-            state = h.run(self, limit=10)
+            state = h.run(limit=10)
             expected_owner_fid = ralph.failure_id([fa_repeat])
             expected_pass_fid = ralph.failure_id([fa_repeat, fb_new])
             self.assertEqual(state['stop_reason'], f'repeated {expected_owner_fid}')
@@ -829,7 +632,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
             self.assertEqual(state['steps']['reviewer']['status'], 'pending')
             self.assertEqual(state['steps']['reviewer']['attempt_history'][-1]['outcome'], expected_pass_fid)
 
-            subjects = h.assert_runner_commits(self, state)
+            subjects = h.assert_runner_commits(state)
             self.assertEqual(subjects[0], f'ralph run-001 reviewer pass 6 {expected_pass_fid}')
             progress_last = (h.root / '.ralph/progress.md').read_text(encoding='utf-8').splitlines()[-1]
             self.assertIn(f'failure {expected_pass_fid}', progress_last)
@@ -839,8 +642,8 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
         r1 = {'owner': 'step_a', 'reason': 'Missing section alpha'}
         r2 = {'owner': 'step_a', 'reason': 'Missing section beta'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -858,22 +661,22 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                     {'exit': 0},
                 ],
             )
-            state = h.run(self, limit=10)
+            state = h.run(limit=10)
             self.assertEqual(state['stop_reason'], 'complete')
             self.assertEqual(state['passes'], 8)
 
     def test_limit_protected_halt_and_blocker_preserve_passed_dag_steps(self):
         # Protected file modification mid-diamond preserves passed roster & step_a
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
                     {'write': {'checks/verify.py': '# tampered\n'}},
                 ],
             )
-            state = h.run(self, limit=10)
+            state = h.run(limit=10)
             self.assertEqual(state['stop_reason'], 'checks modified')
             self.assertEqual(state['steps']['roster']['status'], 'passed')
             self.assertEqual(state['steps']['step_a']['status'], 'passed')
@@ -881,8 +684,8 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
 
         # Valid blocked.json mid-diamond preserves passed roster & step_a
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -893,7 +696,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                     }}},
                 ],
             )
-            state = h.run(self, limit=10)
+            state = h.run(limit=10)
             self.assertEqual(state['stop_reason'], 'blocked')
             self.assertEqual(state['steps']['roster']['status'], 'passed')
             self.assertEqual(state['steps']['step_a']['status'], 'passed')
@@ -902,8 +705,8 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
     def test_cross_agent_resume_mid_diamond_after_retrigger_and_after_repeated_ping_pong(self):
         retrigger_f = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Align peer_tag with step_b'}
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
@@ -926,12 +729,12 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 ],
             )
             # 1. Stop mid-diamond after 2 passes on stdin_file
-            s1 = h.run(self, agent='stdin_file', limit=2)
+            s1 = h.run(agent='stdin_file', limit=2)
             self.assertEqual(s1['stop_reason'], 'limit')
             self.assertEqual(s1['step_id'], 'step_b')
 
             # 2. Resume on arg_stdout up to pass 4 (stops right after reviewer retriggers step_a)
-            s2 = h.run(self, resume=True, agent='arg_stdout', limit=4)
+            s2 = h.run(resume=True, agent='arg_stdout', limit=4)
             self.assertEqual(s2['stop_reason'], 'limit')
             self.assertEqual(s2['step_id'], 'step_a')
             self.assertEqual(s2['steps']['step_a']['status'], 'needs_retry')
@@ -945,13 +748,13 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
             self.assertIn('Step 4: reviewer [pending]', preview)
 
             # 4. Resume on file_stdout until ping-pong repeated stop at pass 6
-            s3 = h.run(self, resume=True, agent='file_stdout', limit=8)
+            s3 = h.run(resume=True, agent='file_stdout', limit=8)
             self.assertTrue(s3['stop_reason'].startswith('repeated '))
             self.assertEqual(s3['passes'], 6)
             self.assertEqual(s3['step_id'], 'step_a')
 
             # 5. Resume after repeated ping-pong stop on stdin_stdout -> runs step_a directly and completes!
-            s4 = h.run(self, resume=True, agent='stdin_stdout', limit=10)
+            s4 = h.run(resume=True, agent='stdin_stdout', limit=10)
             self.assertEqual(s4['stop_reason'], 'complete')
             self.assertEqual(s4['passes'], 8)
             self.assertEqual(len(s4['steps']['roster']['attempt_history']), 1)
@@ -969,11 +772,11 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
 
     def test_resume_rejects_corrupted_or_graph_inconsistent_steps_state(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(
-                tmp,
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
                 actions=[{'write': {'out/lantern/roster.json': {'ok': True}}}],
             )
-            base_state = h.run(self, limit=1)
+            base_state = h.run(limit=1)
             state_path = h.root / '.ralph/state.json'
 
             def write_mutated(mutator):
@@ -1019,7 +822,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
 
     def test_dry_run_renders_topological_order_and_after_lines_without_side_effects(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = DagHarness(tmp, reverse_declared=True)
+            h = RepoHarness(tmp, workflow=diamond_workflow(reverse_declared=True))
             # Flip reviewer's after order to ['step_b', 'step_a'] to verify declared after order display.
             wf_data = json.loads((h.root / 'workflow.json').read_text(encoding='utf-8'))
             wf_data['steps'][0]['after'] = ['step_b', 'step_a']

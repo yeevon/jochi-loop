@@ -1,0 +1,367 @@
+"""Shared stub-agent harness for runner tests: one disposable target repo with audited runner commits."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import patch
+
+from ralph import runner as ralph
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TOOLS_RALPH = REPO_ROOT / 'tools/ralph'
+
+STUB = '''#!{python}
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+name = 'unknown'
+root = Path.cwd()
+prompt_mode = 'stdin'
+prompt = None
+out_file = None
+to_stdout = False
+
+i = 0
+while i < len(args):
+    tok = args[i]
+    if tok == '--name':
+        name = args[i + 1]
+        i += 2
+    elif tok == '-C':
+        root = Path(args[i + 1])
+        i += 2
+    elif tok == '--prompt-arg':
+        prompt_mode = 'arg'
+        prompt = args[i + 1]
+        i += 2
+    elif tok == '--prompt-file':
+        prompt_mode = 'file'
+        prompt = Path(args[i + 1]).read_text(encoding='utf-8')
+        i += 2
+    elif tok == '-o':
+        out_file = Path(args[i + 1])
+        i += 2
+    elif tok == '--stdout':
+        to_stdout = True
+        i += 1
+    else:
+        i += 1
+
+stdin_text = sys.stdin.read()
+if prompt_mode == 'stdin':
+    prompt = stdin_text
+
+log = Path(os.environ['STUB_LOG'])
+with log.open('a', encoding='utf-8') as stream:
+    stream.write(json.dumps(dict(
+        agent=name,
+        args=args,
+        cwd=str(Path.cwd()),
+        prompt_mode=prompt_mode,
+        stdin=stdin_text,
+        prompt=prompt,
+    )) + '\\n')
+
+calls = sum(1 for _ in log.open(encoding='utf-8'))
+actions = json.loads(Path(os.environ['STUB_ACTIONS']).read_text(encoding='utf-8'))
+action = actions[calls - 1] if calls <= len(actions) else {{}}
+for path, content in action.get('write', {{}}).items():
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content if isinstance(content, str) else json.dumps(content), encoding='utf-8')
+for path in action.get('delete', []):
+    (root / path).unlink(missing_ok=True)
+
+message = action.get('message', 'Completed pass.\\n')
+if 'stderr' in action:
+    sys.stderr.write(action['stderr'])
+if out_file is not None and message is not None:
+    out_file.write_text(message, encoding='utf-8')
+if to_stdout and message is not None:
+    sys.stdout.write(message)
+sys.exit(action.get('exit', 0))
+'''
+
+CHECK_SCRIPT = '''import json, os, sys
+from pathlib import Path
+
+step_id = sys.argv[1]
+target = Path(sys.argv[2])
+queue_file = os.environ.get('CHECK_QUEUE')
+if queue_file and Path(queue_file).is_file():
+    queue = json.loads(Path(queue_file).read_text(encoding='utf-8'))
+    if queue:
+        entry = queue.pop(0)
+        Path(queue_file).write_text(json.dumps(queue), encoding='utf-8')
+        if 'stderr' in entry:
+            sys.stderr.write(entry['stderr'])
+        if 'raw_stdout' in entry:
+            sys.stdout.write(entry['raw_stdout'])
+        elif 'findings' in entry:
+            sys.stdout.write(json.dumps(entry['findings']))
+        sys.exit(entry.get('exit', 0))
+
+if not target.is_file():
+    print(json.dumps([{"owner": step_id, "check": "exists", "reason": f"Missing {target.as_posix()}"}]))
+    sys.exit(1)
+data = json.loads(target.read_text(encoding='utf-8'))
+if not data.get('ok'):
+    print(json.dumps([{"owner": step_id, "check": "content", "reason": data.get('error', 'ok is not true')}]))
+    sys.exit(1)
+sys.exit(0)
+'''
+
+
+PROTECTED = ['checks/**', 'prompts/**', 'workflow.json', 'agents.json']
+
+# Prompt text per step id; prompts for ids not listed use the diamond style.
+TWO_STEP_PROMPTS = {
+    'step1': 'Produce out/{item}/one.json with ok=true.\n',
+    'step2': 'Produce out/{item}/two.json with ok=true.\n',
+}
+DIAMOND_TARGETS = {
+    'roster': 'roster.json',
+    'step_a': 'part_a.json',
+    'step_b': 'part_b.json',
+    'reviewer': 'review.json',
+}
+
+
+def two_step_workflow():
+    return {
+        'parameters': ['item'],
+        'protected': list(PROTECTED),
+        'steps': [
+            {
+                'id': 'step1',
+                'prompt': 'prompts/step1.md',
+                'writes': ['out/{item}/*.json'],
+                'check': f'{sys.executable} checks/verify.py step1 out/{{item}}/one.json',
+            },
+            {
+                'id': 'step2',
+                'prompt': 'prompts/step2.md',
+                'writes': ['out/{item}/two.json'],
+                'check': f'{sys.executable} checks/verify.py step2 out/{{item}}/two.json',
+            },
+        ],
+    }
+
+
+def diamond_workflow(*, reverse_declared=False):
+    roster = {
+        'id': 'roster',
+        'prompt': 'prompts/roster.md',
+        'writes': ['out/{topic}/roster.json'],
+        'check': f'{sys.executable} checks/verify.py roster out/{{topic}}/roster.json',
+    }
+    step_a = {
+        'id': 'step_a',
+        'after': ['roster'],
+        'prompt': 'prompts/step_a.md',
+        'writes': ['out/{topic}/part_a.json'],
+        'check': f'{sys.executable} checks/verify.py step_a out/{{topic}}/part_a.json',
+    }
+    step_b = {
+        'id': 'step_b',
+        'after': ['roster'],
+        'prompt': 'prompts/step_b.md',
+        'writes': ['out/{topic}/part_b.json'],
+        'check': f'{sys.executable} checks/verify.py step_b out/{{topic}}/part_b.json',
+    }
+    reviewer = {
+        'id': 'reviewer',
+        'after': ['step_a', 'step_b'],
+        'prompt': 'prompts/reviewer.md',
+        'writes': ['out/{topic}/review.json'],
+        'check': f'{sys.executable} checks/verify.py reviewer out/{{topic}}/review.json',
+    }
+    steps = (
+        [reviewer, step_b, roster, step_a]
+        if reverse_declared
+        else [roster, step_a, step_b, reviewer]
+    )
+    return {
+        'parameters': ['topic'],
+        'protected': ['checks/**', 'prompts/**', 'workflow.json', 'agents.json'],
+        'steps': steps,
+    }
+
+
+class RepoHarness:
+    """Disposable target git repository with a real check subprocess and four stub agent modes.
+
+    Queued check results (set_checks) override whatever files the scripted agent writes.
+    """
+
+    def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None, default_params=None):
+        self.tmp = Path(tmp)
+        self.root = self.tmp / 'target-repo'
+        self.bin = self.tmp / 'bin'
+        self.log = self.tmp / 'calls.jsonl'
+        self.actions_file = self.tmp / 'actions.json'
+        self.queue_file = self.tmp / 'check_queue.json'
+
+        wf_data = workflow or two_step_workflow()
+        if default_params is None:
+            default_params = ['topic=lantern'] if wf_data['parameters'] == ['topic'] else ['item=alpha']
+        self.default_params = list(default_params)
+
+        (self.root / 'prompts').mkdir(parents=True)
+        (self.root / 'checks').mkdir(parents=True)
+        for step in wf_data['steps']:
+            sid = step['id']
+            text = TWO_STEP_PROMPTS.get(sid) or (
+                f'Complete {sid}: write out/{{topic}}/{DIAMOND_TARGETS.get(sid, sid + ".json")} with ok=true.\n'
+            )
+            (self.root / step['prompt']).write_text(text, encoding='utf-8')
+        (self.root / 'checks/verify.py').write_text(CHECK_SCRIPT, encoding='utf-8')
+        (self.root / 'workflow.json').write_text(json.dumps(wf_data, indent=2), encoding='utf-8')
+
+        agents = {
+            'agents': {
+                'stdin_file': {
+                    'command': ['stub-agent', '--name', 'stdin_file', '-C', '{workdir}', '-o', '{message_file}'],
+                },
+                'stdin_stdout': {
+                    'command': ['stub-agent', '--name', 'stdin_stdout', '--stdout'],
+                    'cwd': '{workdir}',
+                },
+                'arg_stdout': {
+                    'command': ['stub-agent', '--name', 'arg_stdout', '--prompt-arg', '{prompt}', '--stdout'],
+                    'cwd': '{workdir}',
+                },
+                'file_stdout': {
+                    'command': ['stub-agent', '--name', 'file_stdout', '--prompt-file', '{prompt_file}', '--stdout'],
+                    'cwd': '{workdir}',
+                },
+            },
+            'default_agent': 'stdin_file',
+        }
+        (self.root / 'agents.json').write_text(json.dumps(agents, indent=2), encoding='utf-8')
+
+        self.bin.mkdir()
+        stub = self.bin / 'stub-agent'
+        stub.write_text(STUB.format(python=sys.executable), encoding='utf-8')
+        stub.chmod(0o755)
+
+        self.git('init', '-q')
+        self.git('config', 'user.name', 'test')
+        self.git('config', 'user.email', 'test@example.invalid')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'initial')
+        self.base_sha = self.git('rev-parse', 'HEAD').strip()
+        self.run_bases = {}
+
+        self.script(actions)
+        if check_queue is not None:
+            self.set_checks(check_queue)
+
+    def git(self, *args):
+        return subprocess.run(
+            ['git', '-C', str(self.root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    def script(self, actions):
+        self.actions_file.write_text(json.dumps(list(actions)), encoding='utf-8')
+
+    def set_checks(self, queue):
+        self.queue_file.write_text(json.dumps(list(queue)), encoding='utf-8')
+
+    def calls(self):
+        if not self.log.is_file():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding='utf-8').splitlines()]
+
+    def called_steps(self):
+        out = []
+        for call in self.calls():
+            first_line = call['prompt'].splitlines()[0]
+            # "# Ralph pass · Step <step_id>"
+            out.append(first_line.split('Step ', 1)[1].strip())
+        return out
+
+    def env(self):
+        env = {
+            'STUB_LOG': str(self.log),
+            'STUB_ACTIONS': str(self.actions_file),
+            'PATH': f"{self.bin}:{os.environ.get('PATH', '')}",
+        }
+        if self.queue_file.is_file():
+            env['CHECK_QUEUE'] = str(self.queue_file)
+        return env
+
+    def runner(self, **options):
+        if not options.get('resume') and 'params' not in options:
+            options['params'] = list(self.default_params)
+        options.setdefault('out', lambda _: None)
+        return ralph.Runner(self.root, **options)
+
+    def assert_runner_commits(self, state=None, *, base=None, manual_subjects=()):
+        st = state or self.state()
+        ref_base = base or self.run_bases.get(st['run_id'], self.base_sha)
+        subjects = [
+            line for line in self.git('log', '--format=%s', f"{ref_base}..{st['branch']}").splitlines()
+            if line
+        ]
+        remaining = list(subjects)
+        for allowed in manual_subjects:
+            if allowed not in remaining:
+                raise AssertionError(
+                    f"Expected manual commit {allowed!r} on {st['branch']}, got {subjects}"
+                )
+            remaining.remove(allowed)
+        if len(remaining) != st['passes']:
+            raise AssertionError(
+                f"Expected {st['passes']} runner commit(s) on {st['branch']} from {ref_base[:12]}, "
+                f'got {len(remaining)}: {subjects}'
+            )
+        prefix = f"ralph {st['run_id']} "
+        for subj in remaining:
+            if not subj.startswith(prefix):
+                raise AssertionError(f"Non-runner commit detected on {st['branch']}: {subj!r}")
+        return subjects
+
+    def run(self, *, manual_subjects=(), **options):
+        resume = bool(options.get('resume'))
+        pre_start_head = None if resume else self.git('rev-parse', 'HEAD').strip()
+        with patch.dict(os.environ, self.env()):
+            state = self.runner(**options).run()
+        if not resume:
+            self.run_bases[state['run_id']] = pre_start_head
+        self.assert_runner_commits(state, manual_subjects=manual_subjects)
+        return state
+
+    def cli(self, *args, manual_subjects=()):
+        """Run tools/ralph in the target repo; audit the run's commits whenever a run happened."""
+        starts_run = '--dry-run' not in args and '--resume' not in args
+        pre_start_head = self.git('rev-parse', 'HEAD').strip()
+        prior_state = self.state() if (self.root / '.ralph/state.json').is_file() else None
+        result = subprocess.run(
+            ['bash', str(TOOLS_RALPH), *args],
+            cwd=self.root,
+            env=dict(os.environ, **self.env()),
+            capture_output=True,
+            text=True,
+        )
+        if '--dry-run' not in args and (self.root / '.ralph/state.json').is_file():
+            state = self.state()
+            if starts_run and state != prior_state:
+                self.run_bases[state['run_id']] = pre_start_head
+            self.assert_runner_commits(state, manual_subjects=manual_subjects)
+        return result
+
+    def dry_run(self, **options):
+        with patch.dict(os.environ, self.env()):
+            return self.runner(**options).dry_run()
+
+    def state(self):
+        return json.loads((self.root / '.ralph/state.json').read_text(encoding='utf-8'))
+
+    def subjects(self):
+        return self.git('log', '--format=%s').splitlines()

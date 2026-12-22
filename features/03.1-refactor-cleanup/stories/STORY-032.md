@@ -1,6 +1,6 @@
 # STORY-032 · Consolidate stub-agent harness into `tests/harness.py` with unconditional commit audit
 
-**Proposed** · Phase B · Depends on: [STORY-031](STORY-031.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase B · Depends on: [STORY-031](STORY-031.md) · [Feature 03.1](../FEATURE.md)
 
 Replace the duplicated `Harness` (`tests/test_runner.py`) and `DagHarness` (`tests/test_dag.py`) with one shared harness before any new tests are written, so every gap test in Phase B uses the same audited setup.
 
