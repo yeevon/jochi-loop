@@ -112,7 +112,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-15 · Restoring deletes tracked files whose names git quotes
 
-**Status:** Fixed (uncommitted)
+**Status:** Fixed in a10da59
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-16, F-17 · A killed check leaves its writes; `--timeout` does not bound `--run-check`
 
-**Status:** Fixed in [STORY-060](features/live-test-observations/stories/STORY-060.md)
+**Status:** Fixed in 9e9b099 ([STORY-060](features/live-test-observations/stories/STORY-060.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

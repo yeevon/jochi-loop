@@ -1,6 +1,6 @@
 # STORY-060 · jochi owns stopping: Ctrl-C, a closed terminal, or `--stop`
 
-**Implemented** · Origin: [F-16](../F-16.md), [F-17](../F-17.md) · Decision: [D-06](../../../LESSONS.md#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop)
+**Implemented** (9e9b099) · Origin: [F-16](../F-16.md), [F-17](../F-17.md) · Decision: [D-06](../../../LESSONS.md#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop)
 
 Stopping a run, or a pass that times out, leaves nothing running and nothing half-written. jochi does not try to survive arbitrary kill commands; it gives the user three supported ways to stop, and kills its own child processes completely.
 
