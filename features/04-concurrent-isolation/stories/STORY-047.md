@@ -1,6 +1,6 @@
 # STORY-047 · Add working-copy lifecycle and change detection to `ralph/workspace.py`
 
-**Proposed** · Depends on: [STORY-046](STORY-046.md) · [Feature 04](../FEATURE.md)
+**Implemented** · Depends on: [STORY-046](STORY-046.md) · [Feature 04](../FEATURE.md)
 
 Provide the workdir-parameterized building blocks for isolated working copies, tested directly in `tests/test_workspace.py`. Nothing in `Runner` uses them yet.
 

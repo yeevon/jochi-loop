@@ -5,9 +5,11 @@ per-step working copy share one implementation. Functions return notices and fin
 instead of printing, which keeps them testable without a runner.
 """
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 from ralph.workflow import Stop, load_json, matches_any
 
@@ -51,6 +53,17 @@ def changed_paths(workdir):
     return sorted(paths)
 
 
+def _remove_empty_parents(root, target):
+    """Remove now-empty directories above `target`, never `root` or a non-empty directory."""
+    parent = target.parent
+    while parent != root and parent.exists():
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
+
+
 def revert_paths(workdir, paths):
     """Restore tracked paths from HEAD and delete (and unstage) paths HEAD does not have."""
     root = Path(workdir)
@@ -67,13 +80,7 @@ def revert_paths(workdir, paths):
             shutil.rmtree(target)
         else:
             target.unlink(missing_ok=True)
-        parent = target.parent
-        while parent != root and parent.exists():
-            try:
-                parent.rmdir()
-            except OSError:
-                break
-            parent = parent.parent
+        _remove_empty_parents(root, target)
     for path in tracked:
         git(root, 'checkout', 'HEAD', '--', path)
 
@@ -166,3 +173,83 @@ def inspect_blocker(workdir, step_id):
     ):
         return reject("missing non-empty 'evidence' list of strings")
     return data, [], []
+
+
+def create_copy(root, base, run_id, step_id):
+    """Add a detached git worktree of `base` under the system temp dir; return its path."""
+    path = Path(tempfile.mkdtemp(prefix=f'ralph-{run_id}-{step_id}-'))
+    try:
+        git(root, 'worktree', 'add', '--detach', str(path), base)
+    except BaseException:
+        remove_copy(root, path)
+        raise
+    return path
+
+
+def remove_copy(root, path):
+    """Delete a working copy and its worktree registration; safe to call twice."""
+    git(root, 'worktree', 'remove', '--force', str(path), check=False)
+    if Path(path).exists():
+        shutil.rmtree(path, ignore_errors=True)
+    git(root, 'worktree', 'prune', check=False)
+
+
+def _registered_worktrees(root):
+    paths = []
+    for line in git(root, 'worktree', 'list', '--porcelain').splitlines():
+        if line.startswith('worktree '):
+            paths.append(Path(line.removeprefix('worktree ')))
+    return paths
+
+
+def prune_copies(root):
+    """Remove registered `ralph-*` temp worktrees left behind by a killed runner."""
+    git(root, 'worktree', 'prune')
+    temp_dir = Path(tempfile.gettempdir()).resolve()
+    for path in _registered_worktrees(root):
+        if path.name.startswith('ralph-') and path.parent.resolve() == temp_dir:
+            remove_copy(root, path)
+
+
+def changes_since(workdir, base):
+    """Return (sorted changed paths relative to `base`, whether HEAD moved off `base`).
+
+    The diff against `base` also catches edits the agent committed inside the copy. A rename
+    reports both its original and new path, as `changed_paths` does.
+    """
+    paths = set(filter(None, git(workdir, 'diff', '--name-only', '--no-renames', '-z', base).split('\0')))
+    entries = git(workdir, 'status', '--porcelain=v1', '-z', '-uall').split('\0')
+    skip_orig = False
+    for entry in entries:
+        if skip_orig:
+            skip_orig = False
+        elif entry[:2] == '??':
+            paths.add(entry[3:])
+        elif 'R' in entry[:2] or 'C' in entry[:2]:
+            skip_orig = True
+    head_moved = git(workdir, 'rev-parse', 'HEAD').strip() != git(workdir, 'rev-parse', base).strip()
+    return sorted(paths), head_moved
+
+
+def copy_back(copy, root, paths):
+    """Mirror each path from the working copy into the main tree, deleting what the copy deleted."""
+    copy, root = Path(copy), Path(root)
+    for path in paths:
+        if Path(path).is_absolute() or '..' in Path(path).parts:
+            raise Stop(f'Refusing to copy back unsafe path: {path}')
+    for path in paths:
+        source, target = copy / path, root / path
+        if source.is_dir() and not source.is_symlink():
+            raise Stop(f'Refusing to copy back directory: {path}')
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        if not (source.is_symlink() or source.exists()):
+            _remove_empty_parents(root, target)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_symlink():
+            os.symlink(os.readlink(source), target)
+        else:
+            shutil.copy2(source, target)

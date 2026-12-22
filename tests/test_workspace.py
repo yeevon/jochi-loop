@@ -1,9 +1,11 @@
 """Direct unit tests for ralph.workspace against throwaway git directories."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ralph import workspace
 
@@ -222,6 +224,165 @@ class InspectBlockerTests(unittest.TestCase):
         self.assertFalse(exists)
         self.assertEqual(findings[0]['check'], 'blocked')
         self.assertTrue(notices[0].startswith('Reverted invalid blocked.json in step s: '))
+
+
+class WorkingCopyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        repo_dir = Path(self.tmp.name).resolve() / 'repo'
+        repo_dir.mkdir()
+        self.root = init_repo(repo_dir)
+        # Keep copies inside this test's own temp dir so tests never see each other's worktrees.
+        self.temp_dir = Path(self.tmp.name).resolve() / 'tmp'
+        self.temp_dir.mkdir()
+        patcher = patch.object(tempfile, 'tempdir', str(self.temp_dir))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+
+    def new_copy(self, step_id='step'):
+        copy = workspace.create_copy(self.root, self.base, 'run-001', step_id)
+        self.addCleanup(workspace.remove_copy, self.root, copy)
+        return copy
+
+    def registered(self):
+        return [p for p in workspace._registered_worktrees(self.root) if p != self.root.resolve()]
+
+    def test_create_copy_is_detached_at_base_outside_the_repo_and_leaves_main_tree_clean(self):
+        copy = self.new_copy('step_a')
+        self.assertEqual(copy.parent, self.temp_dir.resolve())
+        self.assertTrue(copy.name.startswith('ralph-run-001-step_a-'))
+        self.assertEqual(workspace.git(copy, 'rev-parse', 'HEAD').strip(), self.base)
+        self.assertEqual(workspace.git(copy, 'branch', '--show-current').strip(), '')
+        self.assertEqual((copy / 'notes.txt').read_text(encoding='utf-8'), NOTES)
+        self.assertEqual(workspace.changed_paths(self.root), [])
+        self.assertEqual(workspace.git(self.root, 'status', '--porcelain'), '')
+
+    def test_create_copy_failure_raises_stop_and_leaves_no_directory(self):
+        with self.assertRaisesRegex(workspace.Stop, r'^git failed: worktree add --detach '):
+            workspace.create_copy(self.root, 'no-such-commit', 'run-001', 'step')
+        self.assertEqual(list(self.temp_dir.iterdir()), [])
+        self.assertEqual(self.registered(), [])
+
+    def test_changes_since_reports_modified_added_deleted_renamed_and_untracked(self):
+        copy = self.new_copy()
+        (copy / 'notes.txt').write_text('changed', encoding='utf-8')
+        (copy / 'checks/verify.py').unlink()
+        (copy / 'out').mkdir()
+        (copy / 'out/new.json').write_text('{}', encoding='utf-8')
+        (copy / 'deep/er').mkdir(parents=True)
+        (copy / 'deep/er/x.txt').write_text('x', encoding='utf-8')
+        paths, moved = workspace.changes_since(copy, self.base)
+        self.assertEqual(paths, ['checks/verify.py', 'deep/er/x.txt', 'notes.txt', 'out/new.json'])
+        self.assertFalse(moved)
+
+    def test_changes_since_reports_both_sides_of_a_rename_and_a_staged_addition(self):
+        copy = self.new_copy()
+        workspace.git(copy, 'mv', 'notes.txt', 'moved.txt')
+        (copy / 'staged.txt').write_text('s', encoding='utf-8')
+        workspace.git(copy, 'add', 'staged.txt')
+        paths, moved = workspace.changes_since(copy, self.base)
+        self.assertEqual(paths, ['moved.txt', 'notes.txt', 'staged.txt'])
+        self.assertFalse(moved)
+
+    def test_changes_since_catches_commits_made_inside_the_copy_and_flags_head_moved(self):
+        copy = self.new_copy()
+        workspace.git(copy, 'config', 'user.name', 'agent')
+        workspace.git(copy, 'config', 'user.email', 'agent@example.invalid')
+        (copy / 'sneaky.txt').write_text('s', encoding='utf-8')
+        workspace.git(copy, 'add', '-A')
+        workspace.git(copy, 'commit', '-q', '-m', 'agent commit')
+        (copy / 'later.txt').write_text('l', encoding='utf-8')
+        paths, moved = workspace.changes_since(copy, self.base)
+        self.assertEqual(paths, ['later.txt', 'sneaky.txt'])
+        self.assertTrue(moved)
+
+    def test_a_committed_change_reverted_in_the_tree_is_not_reported(self):
+        copy = self.new_copy()
+        workspace.git(copy, 'config', 'user.name', 'agent')
+        workspace.git(copy, 'config', 'user.email', 'agent@example.invalid')
+        (copy / 'notes.txt').write_text('changed', encoding='utf-8')
+        workspace.git(copy, 'commit', '-q', '-am', 'change')
+        workspace.git(copy, 'revert', '--no-edit', 'HEAD')
+        self.assertEqual(workspace.changes_since(copy, self.base), ([], True))
+
+    def test_copy_back_writes_creates_parents_deletes_and_copies_symlinks_as_links(self):
+        copy = self.new_copy()
+        (copy / 'notes.txt').write_text('changed', encoding='utf-8')
+        (copy / 'a/b').mkdir(parents=True)
+        (copy / 'a/b/c.txt').write_text('nested', encoding='utf-8')
+        (copy / 'checks/verify.py').unlink()
+        os.symlink('notes.txt', copy / 'link')
+        (self.root / 'stale.txt').write_text('stale', encoding='utf-8')
+        (self.root / 'gone/dir').mkdir(parents=True)
+        (self.root / 'gone/dir/old.txt').write_text('old', encoding='utf-8')
+        workspace.copy_back(
+            copy, self.root,
+            ['notes.txt', 'a/b/c.txt', 'checks/verify.py', 'link', 'stale.txt', 'gone/dir/old.txt'],
+        )
+        self.assertEqual((self.root / 'notes.txt').read_text(encoding='utf-8'), 'changed')
+        self.assertEqual((self.root / 'a/b/c.txt').read_text(encoding='utf-8'), 'nested')
+        self.assertFalse((self.root / 'checks/verify.py').exists())
+        self.assertFalse((self.root / 'stale.txt').exists())
+        self.assertFalse((self.root / 'gone').exists())
+        self.assertTrue((self.root / 'link').is_symlink())
+        self.assertEqual(os.readlink(self.root / 'link'), 'notes.txt')
+
+    def test_copy_back_replaces_a_main_tree_symlink_without_writing_through_it(self):
+        copy = self.new_copy()
+        (copy / 'target.txt').write_text('from copy', encoding='utf-8')
+        (self.root / 'outside.txt').write_text('keep', encoding='utf-8')
+        os.symlink('outside.txt', self.root / 'target.txt')
+        workspace.copy_back(copy, self.root, ['target.txt'])
+        self.assertFalse((self.root / 'target.txt').is_symlink())
+        self.assertEqual((self.root / 'target.txt').read_text(encoding='utf-8'), 'from copy')
+        self.assertEqual((self.root / 'outside.txt').read_text(encoding='utf-8'), 'keep')
+
+    def test_copy_back_replaces_a_main_tree_directory_with_the_copys_file(self):
+        copy = self.new_copy()
+        (copy / 'thing').write_text('now a file', encoding='utf-8')
+        (self.root / 'thing').mkdir()
+        (self.root / 'thing/inner.txt').write_text('i', encoding='utf-8')
+        workspace.copy_back(copy, self.root, ['thing'])
+        self.assertEqual((self.root / 'thing').read_text(encoding='utf-8'), 'now a file')
+
+    def test_copy_back_refuses_unsafe_paths_before_touching_anything(self):
+        copy = self.new_copy()
+        (copy / 'notes.txt').write_text('changed', encoding='utf-8')
+        for bad in ('../escape.txt', 'a/../../escape.txt', '/etc/passwd'):
+            with self.subTest(path=bad):
+                with self.assertRaisesRegex(workspace.Stop, 'unsafe path'):
+                    workspace.copy_back(copy, self.root, ['notes.txt', bad])
+        self.assertEqual((self.root / 'notes.txt').read_text(encoding='utf-8'), NOTES)
+
+    def test_copy_back_refuses_a_directory_entry(self):
+        copy = self.new_copy()
+        (copy / 'nested').mkdir()
+        with self.assertRaisesRegex(workspace.Stop, 'Refusing to copy back directory: nested'):
+            workspace.copy_back(copy, self.root, ['nested'])
+
+    def test_remove_copy_is_idempotent_and_safe_for_a_path_never_created(self):
+        copy = self.new_copy()
+        workspace.remove_copy(self.root, copy)
+        self.assertFalse(copy.exists())
+        self.assertEqual(self.registered(), [])
+        workspace.remove_copy(self.root, copy)
+        workspace.remove_copy(self.root, self.temp_dir / 'ralph-never-created')
+
+    def test_prune_copies_removes_orphans_and_ignores_unrelated_worktrees(self):
+        deleted = workspace.create_copy(self.root, self.base, 'run-001', 'deleted')
+        crashed = workspace.create_copy(self.root, self.base, 'run-001', 'crashed')
+        (crashed / 'half-written.txt').write_text('x', encoding='utf-8')
+        subprocess.run(['rm', '-rf', str(deleted)], check=True)
+        other = Path(self.tmp.name).resolve() / 'other-worktree'
+        workspace.git(self.root, 'worktree', 'add', '--detach', str(other), self.base)
+        workspace.prune_copies(self.root)
+        self.assertFalse(deleted.exists())
+        self.assertFalse(crashed.exists())
+        self.assertEqual(self.registered(), [other.resolve()])
+        self.assertEqual(list(self.temp_dir.iterdir()), [])
+        workspace.prune_copies(self.root)
 
 
 if __name__ == '__main__':
