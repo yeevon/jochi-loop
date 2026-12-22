@@ -95,6 +95,13 @@ class ValidationTests(unittest.TestCase):
             resolved = resolved_diamond(tmp)
             self.assertIsNone(st.validate_steps_state(run_state(resolved), resolved))
 
+    def test_a_labeled_finding_validates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resolved = resolved_diamond(tmp)
+            state = run_state(resolved)
+            state['steps']['step_a']['findings'] = [{'owner': 'step_a', 'label': 'lint', 'reason': 'r', 'check': 'c'}]
+            self.assertIsNone(st.validate_steps_state(state, resolved))
+
     def test_validation_errors_use_exact_messages(self):
         with tempfile.TemporaryDirectory() as tmp:
             resolved = resolved_diamond(tmp)
@@ -138,6 +145,8 @@ class ValidationTests(unittest.TestCase):
              INVALID + f"{sa}.findings[0] missing non-empty 'reason'"),
             ('finding blank check', step('step_a', findings=[{'owner': 'step_a', 'reason': 'r', 'check': ' '}]), None,
              INVALID + f"{sa}.findings[0] 'check' must be a non-empty string"),
+            ('finding blank label', step('step_a', findings=[{'owner': 'step_a', 'label': '', 'reason': 'r'}]), None,
+             INVALID + f"{sa}.findings[0] 'label' must be a non-empty string"),
             ('retrigger_findings not list', step('step_a', retrigger_findings={}), None,
              INVALID + f'{sa}.retrigger_findings must be a list'),
             ('history not list', step('step_a', attempt_history={}), None,

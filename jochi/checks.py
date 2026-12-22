@@ -3,31 +3,42 @@
 A step's check is a shell command run in the working directory. Exit code 0 means pass and is
 authoritative; any other exit must print a JSON list of findings on stdout. Output that breaks
 that contract becomes a single `check-output` finding so the run records it instead of crashing.
+
+Owner rule: a finding owned by a step id keeps it; any other owner, or none, belongs to the active
+step, and a non-step-id name is kept as the finding's `label`. Checks read the active step and its
+ancestors from `JOCHI_STEP` and `JOCHI_ANCESTORS` (a JSON list).
 """
 import hashlib
 import json
+import os
 import subprocess
 
 from jochi.workflow import loads_json
 
 
 def failure_id(findings):
-    """Stable across order. Hashes (owner, check) when check is present, else (owner, reason)."""
-    pairs = sorted({
-        (f['owner'], f['check'] if f.get('check') else f['reason'])
+    """Stable across order. Hashes (owner, check) when check is present, else (owner, reason).
+
+    A finding's label joins the key, so two tools reporting the same check name for one step stay
+    distinct; findings without a label keep the key, and so the ids, they had before labels existed.
+    """
+    keys = sorted({
+        (f['owner'], *([f['label']] if f.get('label') else []), f['check'] if f.get('check') else f['reason'])
         for f in findings
     })
-    return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps(keys).encode()).hexdigest()[:12]
 
 
-def run_check(workdir, step, *, timeout):
+def run_check(workdir, step, *, timeout, step_ids, ancestors):
     """Run the step's check in `workdir`; return (exit_code, findings). Exit code is authoritative."""
     step_id = step['id']
+    env = dict(os.environ, JOCHI_STEP=step_id, JOCHI_ANCESTORS=json.dumps(list(ancestors)))
     try:
         result = subprocess.run(
             step['check'],
             shell=True,
             cwd=workdir,
+            env=env,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -43,15 +54,16 @@ def run_check(workdir, step, *, timeout):
         return 0, []
 
     return result.returncode, parse_check_findings(
-        step_id, result.returncode, result.stdout, result.stderr
+        step_id, result.returncode, result.stdout, result.stderr, step_ids=step_ids
     )
 
 
-def parse_check_findings(step_id, returncode, stdout, stderr):
+def parse_check_findings(step_id, returncode, stdout, stderr, *, step_ids):
     """Turn a failing check's stdout into findings, or one `check-output` finding if it breaks the contract.
 
-    The contract: a non-empty JSON list of objects with non-empty `owner` and `reason`, and an
-    optional `check` (or its alias `id`; `check` wins).
+    The contract: a non-empty JSON list of objects with a non-empty `reason`, an optional non-empty
+    `owner`, and an optional `check` (or its alias `id`; `check` wins). Owners are assigned by the
+    module's owner rule.
     """
     def bad_output(message):
         snippets = []
@@ -82,11 +94,16 @@ def parse_check_findings(step_id, returncode, stdout, stderr):
             return bad_output(f'finding[{idx}] is not an object')
         owner = item.get('owner')
         reason = item.get('reason')
-        if not isinstance(owner, str) or not owner.strip():
-            return bad_output(f"finding[{idx}] missing non-empty 'owner'")
+        if owner is not None and (not isinstance(owner, str) or not owner.strip()):
+            return bad_output(f"finding[{idx}] 'owner' must be a non-empty string when present")
         if not isinstance(reason, str) or not reason.strip():
             return bad_output(f"finding[{idx}] missing non-empty 'reason'")
-        finding = {'owner': owner, 'reason': reason}
+        if owner in step_ids:
+            finding = {'owner': owner, 'reason': reason}
+        elif owner is None:
+            finding = {'owner': step_id, 'reason': reason}
+        else:
+            finding = {'owner': step_id, 'label': owner, 'reason': reason}
         if 'check' in item and item['check'] is not None:
             check_val = item['check']
             if not isinstance(check_val, str) or not check_val.strip():

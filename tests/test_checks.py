@@ -15,7 +15,7 @@ def bad(reason):
 
 class ParseCheckFindingsTests(unittest.TestCase):
     def parse(self, stdout, stderr=''):
-        return checks.parse_check_findings('s', 1, stdout, stderr)
+        return checks.parse_check_findings('s', 1, stdout, stderr, step_ids={'s', 'a', 'b'})
 
     def test_valid_findings_normalize_id_and_prefer_check(self):
         cases = [
@@ -25,6 +25,11 @@ class ParseCheckFindingsTests(unittest.TestCase):
             ('null check uses id', {'owner': 'a', 'reason': 'r', 'check': None, 'id': 'i'}, {'owner': 'a', 'reason': 'r', 'check': 'i'}),
             ('neither', {'owner': 'a', 'reason': 'r'}, {'owner': 'a', 'reason': 'r'}),
             ('extra keys dropped', {'owner': 'a', 'reason': 'r', 'extra': 1}, {'owner': 'a', 'reason': 'r'}),
+            ('missing owner is the active step', {'reason': 'r'}, {'owner': 's', 'reason': 'r'}),
+            ('null owner is the active step', {'owner': None, 'reason': 'r'}, {'owner': 's', 'reason': 'r'}),
+            ('non-step owner becomes a label', {'owner': 'lint', 'reason': 'r', 'check': 'c'},
+             {'owner': 's', 'label': 'lint', 'reason': 'r', 'check': 'c'}),
+            ('owner is matched exactly', {'owner': ' a', 'reason': 'r'}, {'owner': 's', 'label': ' a', 'reason': 'r'}),
         ]
         for label, item, expected in cases:
             with self.subTest(label):
@@ -41,7 +46,8 @@ class ParseCheckFindingsTests(unittest.TestCase):
             ('object', '{"a": 1}', 'expected a non-empty JSON list of findings (stdout: {"a": 1})'),
             ('empty list', '[]', 'expected a non-empty JSON list of findings (stdout: [])'),
             ('non-object', '[1]', 'finding[0] is not an object (stdout: [1])'),
-            ('missing owner', '[{"reason": "r"}]', "finding[0] missing non-empty 'owner' (stdout: [{\"reason\": \"r\"}])"),
+            ('blank owner', '[{"owner": " ", "reason": "r"}]', "finding[0] 'owner' must be a non-empty string when present (stdout: [{\"owner\": \" \", \"reason\": \"r\"}])"),
+            ('non-string owner', '[{"owner": 5, "reason": "r"}]', "finding[0] 'owner' must be a non-empty string when present (stdout: [{\"owner\": 5, \"reason\": \"r\"}])"),
             ('blank reason', '[{"owner": "a", "reason": " "}]', "finding[0] missing non-empty 'reason' (stdout: [{\"owner\": \"a\", \"reason\": \" \"}])"),
             ('bad check', '[{"owner": "a", "reason": "r", "check": 1}]', "finding[0] 'check' must be a non-empty string (stdout: [{\"owner\": \"a\", \"reason\": \"r\", \"check\": 1}])"),
             ('bad id', '[{"owner": "a", "reason": "r", "id": ""}]', "finding[0] 'id' must be a non-empty string (stdout: [{\"owner\": \"a\", \"reason\": \"r\", \"id\": \"\"}])"),
@@ -68,7 +74,7 @@ class ParseCheckFindingsTests(unittest.TestCase):
         self.assertEqual(self.parse('', 'only stderr'), bad('stdout was empty (stderr: only stderr)'))
 
     def test_return_code_appears_in_the_message(self):
-        (finding,) = checks.parse_check_findings('s', 7, '', '')
+        (finding,) = checks.parse_check_findings('s', 7, '', '', step_ids={'s'})
         self.assertTrue(finding['reason'].startswith('Check exited 7 with invalid findings output'))
 
 
@@ -90,6 +96,16 @@ class FailureIdTests(unittest.TestCase):
             checks.failure_id([{'owner': 'x', 'reason': 'r1'}]),
         )
 
+    def test_label_joins_the_identity_only_when_present(self):
+        unlabeled = {'owner': 'x', 'check': 'c', 'reason': 'r'}
+        lint = dict(unlabeled, label='lint')
+        self.assertNotEqual(checks.failure_id([lint]), checks.failure_id([dict(unlabeled, label='review')]))
+        self.assertNotEqual(checks.failure_id([lint]), checks.failure_id([unlabeled]))
+        self.assertEqual(checks.failure_id([lint]), checks.failure_id([dict(lint, reason='other')]))
+
+    def test_unlabeled_ids_match_the_id_before_labels_existed(self):
+        self.assertEqual(checks.failure_id([{'owner': 'x', 'check': 'c', 'reason': 'r'}]), '6680c6b3f15d')
+
     def test_value_is_twelve_hex_characters(self):
         value = checks.failure_id([{'owner': 'x', 'reason': 'r'}])
         self.assertRegex(value, r'^[0-9a-f]{12}$')
@@ -110,7 +126,7 @@ class InvalidOwnersTests(unittest.TestCase):
 class RunCheckTests(unittest.TestCase):
     def run_check(self, command, timeout=30):
         with tempfile.TemporaryDirectory() as tmp:
-            return checks.run_check(tmp, {'id': 's', 'check': command}, timeout=timeout)
+            return checks.run_check(tmp, {'id': 's', 'check': command}, timeout=timeout, step_ids={'s'}, ancestors=[])
 
     def test_exit_zero_passes_without_reading_output(self):
         code = "import sys; print('[{\"owner\": \"s\", \"reason\": \"ignored\"}]'); sys.exit(0)"
@@ -126,8 +142,24 @@ class RunCheckTests(unittest.TestCase):
     def test_runs_in_the_given_directory(self):
         code = "import os, sys; print(os.getcwd()); sys.exit(1)"
         with tempfile.TemporaryDirectory() as tmp:
-            _, (finding,) = checks.run_check(tmp, {'id': 's', 'check': f'{sys.executable} -c {json_arg(code)}'}, timeout=30)
+            _, (finding,) = checks.run_check(
+                tmp, {'id': 's', 'check': f'{sys.executable} -c {json_arg(code)}'}, timeout=30, step_ids={'s'}, ancestors=[],
+            )
             self.assertIn(tmp.split('/')[-1], finding['reason'])
+
+    def test_check_receives_the_active_step_and_its_ancestors(self):
+        code = (
+            "import json, os, sys; "
+            "print(json.dumps([{'owner': os.environ['JOCHI_STEP'], 'reason': os.environ['JOCHI_ANCESTORS']}])); "
+            "sys.exit(1)"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = checks.run_check(
+                tmp, {'id': 's', 'check': f'{sys.executable} -c {json_arg(code)}'}, timeout=30,
+                step_ids={'s', 'a', 'b'}, ancestors=['a', 'b'],
+            )
+        self.assertEqual(result, (1, [{'owner': 's', 'reason': '["a", "b"]'}]))
+        self.assertEqual(json.loads(result[1][0]['reason']), ['a', 'b'])
 
     def test_timeout_returns_exit_one_and_a_timeout_finding(self):
         command = f'{sys.executable} -c "import time; time.sleep(3)"'

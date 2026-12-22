@@ -106,6 +106,9 @@ def _validate_finding_list(items, expected_owner, label):
             )
         if not isinstance(reason, str) or not reason.strip():
             raise Stop(f"Invalid state file {STATE}: {label}[{idx}] missing non-empty 'reason'")
+        if 'label' in item and item['label'] is not None:
+            if not isinstance(item['label'], str) or not item['label'].strip():
+                raise Stop(f"Invalid state file {STATE}: {label}[{idx}] 'label' must be a non-empty string")
         if 'check' in item and item['check'] is not None:
             if not isinstance(item['check'], str) or not item['check'].strip():
                 raise Stop(f"Invalid state file {STATE}: {label}[{idx}] 'check' must be a non-empty string")

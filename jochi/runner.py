@@ -175,10 +175,11 @@ class Runner:
         instructions = substitute_known(raw_instructions, params)
         listed_lines = []
         for item in findings:
+            owner = f"{item['owner']} ({item['label']})" if item.get('label') else item['owner']
             if item.get('check'):
-                listed_lines.append(f"- {item['owner']} · {item['check']} · {item['reason']}")
+                listed_lines.append(f"- {owner} · {item['check']} · {item['reason']}")
             else:
-                listed_lines.append(f"- {item['owner']} · {item['reason']}")
+                listed_lines.append(f"- {owner} · {item['reason']}")
         listed = '\n'.join(listed_lines) or 'None.'
         values = {
             'step_id': step['id'],
@@ -417,7 +418,10 @@ class Runner:
             outcome = log_failure = 'blocked'
         else:
             step = self.workflow['steps_by_id'][step_id]
-            check_rc, check_findings = checks.run_check(self.root, step, timeout=self.timeout)
+            check_rc, check_findings = checks.run_check(
+                self.root, step, timeout=self.timeout,
+                step_ids=self.workflow['steps_by_id'], ancestors=self.workflow['ancestors'][step_id],
+            )
             outcome, log_failure, notice = state_store.apply_check_result(
                 state, self.workflow, step_id, guard_findings, check_findings
             )

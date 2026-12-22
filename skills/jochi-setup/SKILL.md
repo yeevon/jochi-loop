@@ -98,7 +98,7 @@ if __name__ == '__main__':
 
 A check's exit code is authoritative: `0` passes. Otherwise it prints a JSON list on stdout, each item an object:
 
-- `owner` (required): the step that must fix it, either the active step or one of its ancestors. Any other owner halts the run.
+- `owner` (optional): the step id that must fix it, either the active step or one of its ancestors. Naming a sibling or downstream step id halts the run. Any name that is not a step id (such as the reporting tool), or no `owner`, assigns the finding to the active step and keeps the name as a label.
 - `reason` (required): what is wrong, written so the next pass can act on it.
 - `check` (optional): a stable name for a defect that always looks the same, such as `missing-file`. Use it for structural defects, not for wrapped test output.
 
@@ -109,7 +109,8 @@ Output that is empty, not JSON, or malformed is itself reported as a failure.
 - Steps that may run at the same time (neither is an ancestor of the other) need disjoint `writes`; globs differing only in a wildcard segment count as overlapping.
 - Outputs must not be gitignored: ignored files are not committed and not copied back from a working copy.
 - Everything else a pass can create (caches, build output, dependencies) must be gitignored, or it fails the pass as a change outside `writes`, or halts the run under a protected path.
-- A check that finds an upstream step's fault uses that step as `owner`, so the runner retriggers it.
+- A check that finds an upstream step's fault uses that step's id as `owner`, so the runner retriggers it. The check can read the valid ids from `JOCHI_STEP` and `JOCHI_ANCESTORS` (a JSON list) in its environment.
+- A check that wraps an existing tool can pass the tool's own owner names through unchanged; they become labels on the active step.
 - Never weaken, skip, or loosen a check to make a dry run or a run pass. Fix the prompt or the output.
 - Keep every check, prompt, and the workflow file under `protected`.
 
@@ -120,7 +121,7 @@ Output that is empty, not JSON, or malformed is itself reported as a failure.
 | The run refuses to start, naming uncommitted files | Dirty tree. Commit or discard the files, then rerun. |
 | An error naming an unknown `{param}` | A placeholder is not in `parameters`. Declare it, or remove the braces. |
 | Refusal naming two steps and their `writes` | Overlapping `writes` between steps that can run together. Make the paths disjoint or add an `after` link. |
-| A `check-output` finding or a `check contract` stop | The check printed non-JSON or an invalid owner. Print only a JSON list of `{owner, check, reason}` and use an active or ancestor step as `owner`. |
+| A `check-output` finding or a `check contract` stop | The check printed non-JSON, or named a sibling or downstream step id as `owner`. Print only a JSON list of `{owner, check, reason}`, and name only the active step or an ancestor (see `JOCHI_ANCESTORS`) when routing by step id. |
 | A `checks modified` stop | The step's agent needed to edit a protected path. Move what it must change out of `protected`, or into `writes`. |
 | `repeated <id>` after two tries (`<id>` is a failure hash) | The same failure identity, `(owner, check)` or `(owner, reason)`, came back. Drop the `check` name for failures whose text changes, or fix the cause. |
 | Every pass fails with a `paths` finding naming cache or build files | Running the check or tests creates untracked files outside `writes`. Add them to `.gitignore` and commit it. |

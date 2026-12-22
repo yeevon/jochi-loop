@@ -384,19 +384,6 @@ class CrossStepRetriggerTests(unittest.TestCase):
     def test_invalid_finding_owners_halt_immediately_with_check_contract(self):
         cases = [
             (
-                'unknown_owner',
-                [
-                    {'exit': 0},  # roster
-                    {'exit': 0},  # step_a
-                    {'exit': 0},  # step_b
-                    {'exit': 1, 'findings': [{'owner': 'ghost', 'check': 'x', 'reason': 'Unknown step'}]},
-                ],
-                'reviewer',
-                4,
-                'ghost',
-                'allowed owners: reviewer, roster, step_a, step_b',
-            ),
-            (
                 'sibling_owner',
                 [
                     {'exit': 0},  # roster
@@ -453,6 +440,51 @@ class CrossStepRetriggerTests(unittest.TestCase):
                         f"jochi {state['run_id']} {failing_step} pass {expected_passes} check-contract",
                     )
 
+    def test_owners_that_are_not_step_ids_belong_to_the_active_step_as_labels(self):
+        # F-01 / D-03: tool names and missing owners fall to the active step; step ids still route upstream.
+        labeled = {'owner': 'lint', 'check': 'style', 'reason': 'Bad style'}
+        unowned = {'check': 'style', 'reason': 'Bad style again'}
+        other_tool = {'owner': 'review-bot', 'check': 'style', 'reason': 'Bad style'}
+        upstream = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Set peer_tag'}
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(
+                tmp, workflow=diamond_workflow(),
+                actions=[
+                    {'write': {'out/lantern/roster.json': {'ok': True}}},
+                    {'write': {'out/lantern/part_a.json': {'ok': True}}},
+                    {'write': {'out/lantern/part_b.json': {'ok': True}}},
+                    {'write': {'out/lantern/review.json': {'ok': False}}},
+                    {'write': {'out/lantern/review.json': {'ok': False, 'n': 2}}},
+                    {'write': {'out/lantern/review.json': {'ok': False, 'n': 3}}},
+                    {'write': {'out/lantern/part_a.json': {'ok': True, 'peer_tag': 'x'}}},
+                    {'write': {'out/lantern/review.json': {'ok': True}}},
+                ],
+                check_queue=[
+                    {'exit': 0},  # pass 1: roster
+                    {'exit': 0},  # pass 2: step_a
+                    {'exit': 0},  # pass 3: step_b
+                    {'exit': 1, 'findings': [labeled]},  # pass 4: reviewer, labeled finding
+                    {'exit': 1, 'findings': [other_tool, unowned]},  # pass 5: same check, other label: not repeated
+                    {'exit': 1, 'findings': [labeled, upstream]},  # pass 6: step id still retriggers step_a
+                    {'exit': 0},  # pass 7: step_a
+                    {'exit': 0},  # pass 8: reviewer
+                ],
+            )
+            state = h.run(limit=10)
+            self.assertEqual(state['stop_reason'], 'complete')
+            self.assertEqual(
+                h.called_steps(),
+                ['roster', 'step_a', 'step_b', 'reviewer', 'reviewer', 'reviewer', 'step_a', 'reviewer'],
+            )
+            prompts = [c['prompt'] for c in h.calls()]
+            self.assertIn('- reviewer (lint) · style · Bad style', prompts[4])
+            self.assertIn('- reviewer (review-bot) · style · Bad style', prompts[5])
+            self.assertIn('- reviewer · style · Bad style again', prompts[5])
+            self.assertIn('- step_a · peer_tag · Set peer_tag', prompts[6])
+            history = state['steps']['reviewer']['attempt_history']
+            self.assertEqual(history[0]['outcome'], jochi.failure_id([dict(labeled, owner='reviewer', label='lint')]))
+            h.assert_runner_commits(state)
+
     def test_resume_after_check_contract_halt_completes_once_check_is_fixed(self):
         # BUG-009: Resume after stop_reason == 'check contract' resumes halted step and completes cleanly.
         valid_retrigger = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Set peer_tag to sync-ok'}
@@ -463,7 +495,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     {'write': {'out/lantern/roster.json': {'ok': True}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True}}},
                     {'write': {'out/lantern/part_b.json': {'ok': True}}},
-                    {'write': {'out/lantern/review.json': {'ok': False}}},
+                    {'write': {'out/lantern/part_b.json': {'ok': True}}},
                     {'write': {'out/lantern/review.json': {'ok': False}}},
                     {'write': {'out/lantern/part_a.json': {'ok': True, 'peer_tag': 'sync-ok'}}},
                     {'write': {'out/lantern/review.json': {'ok': True}}},
@@ -471,20 +503,20 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 check_queue=[
                     {'exit': 0},  # pass 1: roster
                     {'exit': 0},  # pass 2: step_a
-                    {'exit': 0},  # pass 3: step_b
-                    # pass 4: broken check emits unknown owner 'ghost' -> halts with 'check contract'
-                    {'exit': 1, 'findings': [{'owner': 'ghost', 'check': 'bad', 'reason': 'typo in owner'}]},
+                    # pass 3: broken check blames downstream step 'reviewer' -> halts with 'check contract'
+                    {'exit': 1, 'findings': [{'owner': 'reviewer', 'check': 'bad', 'reason': 'wrong owner'}]},
                 ],
             )
             halted = h.run(agent='stdin_file', limit=10)
             self.assertEqual(halted['stop_reason'], 'check contract')
             self.assertTrue(halted['finished'])
-            self.assertEqual(halted['passes'], 4)
-            self.assertEqual(halted['step_id'], 'reviewer')
+            self.assertEqual(halted['passes'], 3)
+            self.assertEqual(halted['step_id'], 'step_b')
 
-            # Simulate human fixing the check script (queue now emits valid step_a finding, then passes).
+            # Simulate human fixing the check script (queue now passes step_b, then a valid step_a finding).
             h.set_checks([
-                {'exit': 1, 'findings': [valid_retrigger]},  # pass 5: resumed reviewer retriggers step_a
+                {'exit': 0},  # pass 4: resumed step_b passes
+                {'exit': 1, 'findings': [valid_retrigger]},  # pass 5: reviewer retriggers step_a
                 {'exit': 0},  # pass 6: step_a fixes peer_tag
                 {'exit': 0},  # pass 7: reviewer approves
             ])
@@ -495,10 +527,10 @@ class CrossStepRetriggerTests(unittest.TestCase):
             self.assertIsNone(resumed['step_id'])
             self.assertEqual(
                 h.called_steps(),
-                ['roster', 'step_a', 'step_b', 'reviewer', 'reviewer', 'step_a', 'reviewer'],
+                ['roster', 'step_a', 'step_b', 'step_b', 'reviewer', 'step_a', 'reviewer'],
             )
             self.assertEqual(len(resumed['steps']['roster']['attempt_history']), 1)
-            self.assertEqual(len(resumed['steps']['step_b']['attempt_history']), 1)
+            self.assertEqual(len(resumed['steps']['step_b']['attempt_history']), 2)
             self.assertEqual(resumed['steps']['reviewer']['findings'], [])
 
     def test_tainted_pass_never_retriggers_upstream_while_clean_mixed_findings_preserve_both(self):
