@@ -1,6 +1,6 @@
 # STORY-056 · Prove the rename and the setup guide
 
-**Proposed** · Depends on: [STORY-055](STORY-055.md) · [Feature 05](../FEATURE.md)
+**Implemented** · Depends on: [STORY-055](STORY-055.md) · [Feature 05](../FEATURE.md)
 
 Prove the rename on a real run, and prove that an agent can set up a project from the guide alone, before Feature 05 is called done.
 

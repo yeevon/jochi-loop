@@ -1,6 +1,6 @@
 # Feature 05 · Rename to jochi and refresh the docs
 
-**Proposed** · Depends on: [Feature 04](../04-concurrent-isolation/FEATURE.md) · [Feature index](../README.md)
+**Implemented** · Depends on: [Feature 04](../04-concurrent-isolation/FEATURE.md) · [Feature index](../README.md)
 
 As a project owner, I want jochi-loop to carry its own name everywhere, and I want docs that get a new user, or the user's own agent, from nothing to a first run quickly, so the project stands on its own and is easy to adopt.
 
@@ -47,6 +47,17 @@ Adoption also has a second angle besides the runtime features planned in [Featur
 - The full gate passes, and `git grep -i ralph` finds the old name only in `features/` history, `design/`, the README's origin note, and the `features/README.md` rename note.
 - A real run of `examples/diamond/` under the new names completes, with a manual `git log` audit confirming every commit on `jochi/<run_id>` starts with `jochi <run_id> `.
 - An agent given only "set up jochi-loop in this project, following `skills/jochi-setup/SKILL.md`" produces, in a small disposable project, setup files that pass `--dry-run` and are committed.
+
+## Proof (STORY-056)
+
+Run on 2026-12-22 at jochi-loop `8664186` (the rename) with the bundled `codex` agent. The fixes found along the way landed in `ed2284d` (BUG-017 to BUG-021).
+
+- **Stray names:** `git grep -i ralph` outside `features/` and `design/` matches only the README origin note.
+- **Gate:** 232 tests pass (after the fixes), `jochi/check.py` passes with and without `-O`, coverage shows no regressions, and no `.jochi/` or `.ralph/` is left in this repository.
+- **README commands, run as written** (in a scratch folder instead of `/tmp/jochi-try`): copy `examples/diamond/`, `git init`, commit, `--dry-run`, and a real run split into `--limit 3` (stopped `limit` at 3 passes) and `--resume` (`complete` at 6 passes). A second `--resume` was refused with `jochi-loop stopped: Run run-001 is already complete`. `.jochi/progress.md` has 6 lines. The audit shows 6 commits, all `jochi run-001 ...`, each touching only its step's `writes` plus `.jochi/`. The README's prerequisites line suggested a `--dry-run` that fails without a `workflow.json` (BUG-020).
+- **Real concurrent run:** `examples/diamond/` with `tools/jochi-loop --param topic=lantern --max-workers 2 --limit 12`. It ended `complete` in 6 passes: `roster`; `step_a` and `step_b` together; `reviewer` with a `step_a`-owned `peer_tag` finding; `step_a` alone; `reviewer` passing. A `git worktree list` sampler showed `jochi-run-001-step_a` and `jochi-run-001-step_b` registered at once for about 16 seconds, and passes 2 and 3 share a base commit. State is in `.jochi/`, on branch `jochi/run-001`. The audit shows 6 of 6 commits starting with `jochi run-001 `, none agent-authored. No `jochi-run-*` copies or extra worktrees remained.
+- **Setup-guide trial:** a disposable Python project whose tests fail because `src/slugify.py` is missing. Codex was told only to set up jochi-loop following `skills/jochi-setup/SKILL.md` from the checkout, with a note that it could not ask questions. It wrote a one-step `workflow.json` (`writes: src/slugify.py`), a prompt, the guide's check template, and a `.gitignore` for `__pycache__/`, and its `--dry-run` was clean. It could not commit because its sandbox makes `.git` read-only, and it said so. After the files were committed as the user would, the hand-off command ran: `complete` in 1 pass, tests passing, tests untouched, one commit `jochi run-001 implement pass 1 pass`.
+- **Guide fixes from the trial:** the agent added the `.gitignore` only after noticing `tests/__pycache__/` appear, which the guide never mentioned (BUG-017). The guide also had no fallback when committing is impossible (BUG-018) and named the repeated stop wrongly (BUG-021). The CLI program name was left as `python3 -m jochi.runner` (BUG-019). All are fixed with regression tests, except BUG-020, which is docs only.
 
 ## Stories
 
