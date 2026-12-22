@@ -2,17 +2,17 @@
 
 Jochi Loop is a standalone, generic, agent-agnostic workflow runner evolved from the external `ralph` runner in `goblin-return-rpg`. The `ralph` package and `tools/ralph` CLI naming are kept to reflect its lineage.
 
-See [story-pipeline-design.md](../design/story-pipeline-design.md) for the overall redesign context and [IDEAS.md](IDEAS.md) for deferred enhancements.
+See [story-pipeline-design.md](../design/story-pipeline-design.md) for the overall redesign context, [IDEAS.md](IDEAS.md) for deferred enhancements, and [backlog/README.md](backlog/README.md) for watchlist items to address only if real failures occur.
 
 ## Build order
 
-Each feature must pass its automated suite and be proven on a real agent run before starting the next feature.
+Each feature must pass its automated suite and be proven on a real agent run before starting the next feature. Moving forward, every automated run test and every real test run must validate `git log --format=%s <base>..HEAD` on the `ralph/<run_id>` branch and confirm every commit is a runner commit (`ralph <run_id> ...`) matching the pass count — any non-runner commit is a silent failure (an agent committed on its own, which can bypass `git status` path checks).
 
 | # | Feature | Depends on | Status |
 | --- | --- | --- | --- |
 | 01 | [Generic workflow runner](01-generic-workflow/FEATURE.md) | None | Implemented |
 | 02 | [Agent-agnostic execution and cross-agent resume](02-agent-agnostic/FEATURE.md) | 01 | Implemented |
-| 03 | [DAG scheduling and cross-step retriggering](03-dag-retrigger/FEATURE.md) | 02 | Proposed |
+| 03 | [DAG scheduling and cross-step retriggering](03-dag-retrigger/FEATURE.md) | 02 | Implemented |
 | 04 | [Concurrent execution with isolated working copies](04-concurrent-isolation/FEATURE.md) | 03 | Proposed |
 
 ## Guiding decisions

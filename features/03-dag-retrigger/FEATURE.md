@@ -1,6 +1,6 @@
 # Feature 03 · DAG scheduling and cross-step retriggering
 
-**Proposed** · Depends on: [Feature 02](../02-agent-agnostic/FEATURE.md) · [Feature index](../README.md)
+**Implemented** · Depends on: [Feature 02](../02-agent-agnostic/FEATURE.md) · [Feature index](../README.md)
 
 As a workflow author, I want steps to declare dependencies with `after` and allow a downstream check or reviewer to retrigger only the specific upstream step that owns a finding.
 
@@ -34,9 +34,18 @@ In the redesigned story extractor, specialists depend on `roster` and a `reviewe
 
 ## Exit criteria
 
-- Stub tests verify cycle/missing-dep rejection, topological scheduling, cross-step finding routing, selective specialist retriggering without rerunning unaffected siblings, and per-step repeated-failure stops.
-- Proven on a real run with a 1 -> 2 -> 1 diamond workflow (e.g., `roster` -> `step_a`, `step_b` -> `reviewer`) where a reviewer finding owned by `step_a` retriggers only `step_a` and `reviewer`, never `step_b`.
+- Stub tests verify cycle/missing-dep rejection, topological scheduling, cross-step finding routing, selective specialist retriggering without rerunning unaffected siblings, and per-step repeated-failure stops, and assert every run-branch commit matches `ralph <run_id> ...`.
+- Proven on a real run with a 1 -> 2 -> 1 diamond workflow (e.g., `roster` -> `step_a`, `step_b` -> `reviewer`) where a reviewer finding owned by `step_a` retriggers only `step_a` and `reviewer`, never `step_b`, with manual git-log audit confirming every commit on `ralph/<run_id>` starts with `ralph <run_id> `.
 
 ## Stories
 
-*To be broken down next in `stories/`.*
+| Story | Depends on |
+| --- | --- |
+| [STORY-019 · Validate step `after` dependency graph and compute topological order](stories/STORY-019.md) | None |
+| [STORY-020 · Replace linear step index with per-step DAG state and ready-step scheduler](stories/STORY-020.md) | STORY-019 |
+| [STORY-021 · Validate finding owners and route cross-step retriggering](stories/STORY-021.md) | STORY-020 |
+| [STORY-022 · Enforce per-step repeated-failure rules, scoped prompts, and DAG-aware resume](stories/STORY-022.md) | STORY-021 |
+| [STORY-023 · Preview topological order and step dependencies in `--dry-run`](stories/STORY-023.md) | STORY-019, STORY-020 |
+| [STORY-024 · Add diamond workflow example and declare `after` in two-step example](stories/STORY-024.md) | STORY-023 |
+| [STORY-025 · Add standalone unit and stub-agent tests for DAG scheduling and retriggering](stories/STORY-025.md) | STORY-022, STORY-023, STORY-024 |
+| [STORY-026 · Prove Feature 03 on a real diamond workflow run with selective retriggering](stories/STORY-026.md) | STORY-025 |
