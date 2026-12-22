@@ -274,3 +274,20 @@ class SkillAndRunnerNeutralityTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DevSkillHygieneTests(unittest.TestCase):
+    def test_dev_skills_have_exact_frontmatter_and_no_vendor_names(self):
+        skills = sorted((REPO_ROOT / 'dev/skills').glob('*/SKILL.md'))
+        self.assertTrue(skills, 'no dev skills found')
+        for path in skills:
+            with self.subTest(skill=path.parent.name):
+                text = path.read_text(encoding='utf-8')
+                match = re.match(r'^---\n(.*?)\n---\n', text, re.DOTALL)
+                self.assertIsNotNone(match, 'missing frontmatter')
+                fields = dict(line.split(': ', 1) for line in match.group(1).splitlines())
+                self.assertEqual(sorted(fields), ['description', 'name'])
+                self.assertEqual(fields['name'], path.parent.name)
+                self.assertTrue(fields['description'].strip())
+                for vendor in ('codex', 'claude', 'gemini'):
+                    self.assertNotIn(vendor, text.lower())

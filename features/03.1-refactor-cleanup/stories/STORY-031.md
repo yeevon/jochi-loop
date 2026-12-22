@@ -1,6 +1,6 @@
 # STORY-031 · Add root `AGENTS.md`, agent pointer files, and dev-skill hygiene test
 
-**Proposed** · Phase A · Depends on: [STORY-028](STORY-028.md), [STORY-030](STORY-030.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase A · Depends on: [STORY-028](STORY-028.md), [STORY-030](STORY-030.md) · [Feature 03.1](../FEATURE.md)
 
 Give every agent working on `jochi-loop` one entry point for project standards and the maintainer skills, and protect the skills' format and neutrality with a test.
 
