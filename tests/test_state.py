@@ -185,6 +185,21 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(str(caught.exception), message)
 
 
+class RefuseBlockedResumeTests(unittest.TestCase):
+    def test_only_a_blocked_stop_with_a_blocker_file_present_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = {'run_id': 'run-001', 'stop_reason': 'blocked'}
+            self.assertIsNone(st.refuse_blocked_resume(tmp, previous))
+            (Path(tmp) / 'blocked.json').write_text('{}', encoding='utf-8')
+            self.assertIsNone(st.refuse_blocked_resume(tmp, {'run_id': 'run-001', 'stop_reason': 'limit'}))
+            with self.assertRaises(wf.Stop) as caught:
+                st.refuse_blocked_resume(tmp, previous)
+            self.assertEqual(str(caught.exception), (
+                'Run run-001 stopped on blocked.json; '
+                'resolve the blocker and remove blocked.json before resuming'
+            ))
+
+
 class ResumePreparationTests(unittest.TestCase):
     def test_repeated_stop_clears_failure_memory_and_other_stops_keep_it(self):
         with tempfile.TemporaryDirectory() as tmp:

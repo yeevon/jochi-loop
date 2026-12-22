@@ -227,6 +227,15 @@ def validate_steps_state(previous, resolved):
             raise Stop(f'Invalid or non-ready step_id {step_id!r} in {STATE}')
 
 
+def refuse_blocked_resume(root, previous):
+    """Refuse to resume a run that stopped `blocked` while `blocked.json` is still present."""
+    if previous.get('stop_reason') == 'blocked' and (Path(root) / 'blocked.json').exists():
+        raise Stop(
+            f"Run {previous['run_id']} stopped on blocked.json; "
+            'resolve the blocker and remove blocked.json before resuming'
+        )
+
+
 def prepare_resume_state(previous, resolved, agent_name):
     """Reset a validated saved state so the run can continue; return it.
 

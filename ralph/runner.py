@@ -323,11 +323,7 @@ class Runner:
             raise Stop(f"Run {previous.get('run_id')} is already complete")
         wf_ref, resolved = self._prepare_config(previous)
         state_store.validate_steps_state(previous, resolved)
-        if previous.get('stop_reason') == 'blocked' and (self.root / 'blocked.json').exists():
-            raise Stop(
-                f"Run {previous['run_id']} stopped on blocked.json; "
-                'resolve the blocker and remove blocked.json before resuming'
-            )
+        state_store.refuse_blocked_resume(self.root, previous)
         agents_cfg, agent_name, agent_entry = self._prepare_agent(previous)
         return wf_ref, resolved, agents_cfg, agent_name, agent_entry
 
@@ -343,11 +339,8 @@ class Runner:
                     f"({previous['passes']} >= {self.limit})"
                 )
             workspace.git(self.root, 'switch', '-q', previous['branch'])
-            if previous.get('stop_reason') == 'blocked' and (self.root / 'blocked.json').exists():
-                raise Stop(
-                    f"Run {previous['run_id']} stopped on blocked.json; "
-                    'resolve the blocker and remove blocked.json before resuming'
-                )
+            # Re-check after the switch: the run branch may hold a blocker this branch lacks.
+            state_store.refuse_blocked_resume(self.root, previous)
             self.workflow_ref = wf_ref
             self.workflow = resolved
             self.agents_config = agents_cfg
