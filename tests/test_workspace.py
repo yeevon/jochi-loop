@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -107,6 +108,80 @@ class RevertPathsTests(unittest.TestCase):
             self.assertFalse((root / 'nested').exists())
             self.assertFalse((root / 'link').is_symlink())
             self.assertTrue((outside / 'precious.txt').is_file())
+
+
+class RunWithoutTraceTests(unittest.TestCase):
+    # F-04 / D-04: an agent's check run leaves no trace; the agent's own edits survive it.
+    CHECK = (
+        "import os, pathlib, sys; p = pathlib.Path; "
+        "p('notes.txt').write_text('check\\n'); "            # clean tracked file: restored from HEAD
+        "p('agent.txt').write_text('check\\n'); "            # agent-modified tracked file: agent's version kept
+        "p('new.txt').write_text('check\\n'); "              # agent-created file: agent's version kept
+        "p('gone.txt').write_text('check\\n'); "             # agent-deleted file: stays deleted
+        "p('receipts/r/1.txt').parent.mkdir(parents=True); "
+        "p('receipts/r/1.txt').write_text('check\\n'); "     # check-created file and folders: removed
+        "os.remove('kept.txt'); "                             # check-deleted tracked file: restored
+        "os.chmod('mode.sh', 0o755); "                        # mode change: undone
+        "p('cache.log').write_text('check\\n'); "            # ignored file: left alone
+        "p('dropped.txt').mkdir(); "                          # agent-deleted path made an empty folder: removed
+        "sys.exit(3)"
+    )
+
+    def test_check_writes_are_undone_and_agent_edits_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(tmp, {
+                'agent.txt': 'head\n', 'gone.txt': 'head\n', 'kept.txt': 'head\n', 'mode.sh': 'head\n',
+                '.gitignore': 'cache.log\n',
+            })
+            os.chmod(root / 'mode.sh', 0o644)
+            workspace.git(root, 'add', '-A')
+            workspace.git(root, 'commit', '-q', '--allow-empty', '-m', 'modes')
+            (root / 'agent.txt').write_text('agent\n', encoding='utf-8')
+            (root / 'new.txt').write_text('agent\n', encoding='utf-8')
+            (root / 'gone.txt').unlink()
+            (root / 'dropped.txt').write_text('head\n', encoding='utf-8')
+            workspace.git(root, 'add', 'dropped.txt')
+            workspace.git(root, 'commit', '-q', '-m', 'dropped')
+            (root / 'dropped.txt').unlink()
+            (root / 'sub').mkdir()
+            nested = root / 'vendor'
+            nested.mkdir()
+            subprocess.run(['git', '-C', str(nested), 'init', '-q'], check=True)
+            (nested / 'lib.txt').write_text('agent\n', encoding='utf-8')
+            before = workspace.changed_paths(root)
+            self.assertIn('vendor/', before)
+
+            script = root.parent / 'check.py'
+            script.write_text(self.CHECK, encoding='utf-8')
+            self.assertEqual(workspace.run_without_trace(root / 'sub', f'{sys.executable} {script}'), 3)
+            self.assertEqual(workspace.changed_paths(root), before)
+            self.assertFalse((root / 'dropped.txt').exists())
+            self.assertEqual((nested / 'lib.txt').read_text(encoding='utf-8'), 'agent\n')
+            self.assertEqual((root / 'notes.txt').read_text(encoding='utf-8'), NOTES)
+            self.assertEqual((root / 'agent.txt').read_text(encoding='utf-8'), 'agent\n')
+            self.assertEqual((root / 'new.txt').read_text(encoding='utf-8'), 'agent\n')
+            self.assertFalse((root / 'gone.txt').exists())
+            self.assertFalse((root / 'receipts').exists())
+            self.assertEqual((root / 'kept.txt').read_text(encoding='utf-8'), 'head\n')
+            self.assertEqual(os.stat(root / 'mode.sh').st_mode & 0o777, 0o644)
+            self.assertEqual((root / 'cache.log').read_text(encoding='utf-8'), 'check\n')
+
+    def test_agent_edits_to_a_file_the_check_rewrites_keep_their_mode_and_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(tmp)
+            (root / 'tool.sh').write_text('agent\n', encoding='utf-8')
+            os.chmod(root / 'tool.sh', 0o750)
+            os.symlink('notes.txt', root / 'link')
+            command = "rm link && ln -s tool.sh link && chmod 600 tool.sh && echo check > tool.sh"
+            self.assertEqual(workspace.run_without_trace(root, command), 0)
+            self.assertEqual((root / 'tool.sh').read_text(encoding='utf-8'), 'agent\n')
+            self.assertEqual(os.stat(root / 'tool.sh').st_mode & 0o777, 0o750)
+            self.assertEqual(os.readlink(root / 'link'), 'notes.txt')
+
+    def test_outside_a_repository_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(workspace.Stop, r'^git failed: rev-parse --show-toplevel'):
+                workspace.run_without_trace(tmp, 'true')
 
 
 class NextRunIdAndCommitTests(unittest.TestCase):

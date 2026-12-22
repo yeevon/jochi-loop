@@ -38,6 +38,7 @@ COMMON_WRITES = ('blocked.json',)
 HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-modified')
 DEFAULT_LIMIT = 20
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
+CLI = Path(__file__).resolve().parents[1] / 'tools' / 'jochi-loop'
 
 
 class Runner:
@@ -189,7 +190,7 @@ class Runner:
             'writes': ', '.join(step['writes']),
             'protected': ', '.join(self.protected_globs()),
             'findings': listed,
-            'check': step['check'],
+            'check': f"{shlex.quote(str(CLI))} --run-check {shlex.quote(step['check'])}",
         }
         return PROMPT_TEMPLATE.read_text(encoding='utf-8').format_map(values)
 
@@ -609,7 +610,15 @@ def main(argv=None):
     parser.add_argument('--max-workers', type=int, default=1,
                         help='Maximum steps run concurrently in isolated working copies (default: 1)')
     parser.add_argument('--timeout', type=int, default=3600, help='Per-pass and check timeout in seconds')
+    parser.add_argument('--run-check', metavar='COMMAND',
+                        help="Run a step's check command for an agent and undo the files it writes")
     args = parser.parse_args(argv)
+    if args.run_check is not None:
+        try:
+            return workspace.run_without_trace(Path.cwd(), args.run_check)
+        except Stop as exc:
+            print('jochi-loop stopped: ' + str(exc), file=sys.stderr)
+            return 1
     try:
         runner = Runner(
             Path.cwd(),

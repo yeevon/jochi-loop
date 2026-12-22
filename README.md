@@ -59,6 +59,7 @@ The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, excep
 | `--limit N` | Maximum passes for this invocation's run (default 20, minimum 1). |
 | `--max-workers N` | Run up to N ready steps at once, each in its own isolated working copy (default 1: one step at a time in the main tree). See [Concurrent steps](#concurrent-steps). |
 | `--timeout SECONDS` | Timeout for each agent session and each check command (default 3600). |
+| `--run-check COMMAND` | For agents, not people: run a step's check command at the repository root, pass its output and exit code through, then undo every file it wrote. The pass prompt shows each check in this form. See [Check commands](#check-commands-and-the-findings-contract). |
 
 Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `jochi-loop stopped: <reason>` to stderr.
 
@@ -129,6 +130,8 @@ The check command's **exit code is authoritative**: `0` passes the step, anythin
   - any other name, such as the tool or rule that reported it, or no `owner` at all: the active step fixes it, and the name is kept as the finding's label, shown to the next pass as `<step> (<name>)`.
 - `reason` (non-empty string): what is wrong; shown to the next pass.
 - `check` (optional string): a stable name for the defect. `id` is accepted as an alias; `check` wins when both are present. Failure identity is `(owner, check)`, falling back to `(owner, reason)` when there is no `check`; a label joins it, so two tools reporting the same `check` name stay distinct failures.
+
+**Checks may write files** (receipts, baselines, reports). Only the runner's own check run counts: whatever it writes is committed with the pass, without a `writes` check. The agent's prompt shows the check as `tools/jochi-loop --run-check '<check>'`, which runs the check at the repository root, passes through its output and exit code, and then undoes every non-ignored file the check created, changed, or deleted, so the agent's own check runs never fail its pass.
 
 Every check runs with `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a JSON list of its ancestors' ids, in topological order) in its environment, so a check can route a finding upstream without hard-coding step ids.
 - Output that is empty, not JSON, not a non-empty list, or has malformed items becomes one `check-output` finding owned by the active step, with stdout/stderr snippets. A check that exceeds `--timeout` becomes a `timeout` finding.

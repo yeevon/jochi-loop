@@ -32,6 +32,12 @@ Setup took one pass with no dry-run iterations, and nothing in jochi-loop needed
 
 When a contract needs a mapping or a convention, jochi defines one fixed rule and documents it. It does not add a configuration key and wait to see how authors use it. Every option an author must learn is adoption friction, and configurable mappings lead to tiebreak rules that are harder still to learn. Prefer a rule that works with zero configuration, plus the information a check needs in order to follow it.
 
+### L-05 · Anything the agent runs counts as the agent's edit
+
+**Source:** [F-04](features/live-test-observations/F-04.md) · 2026-12-22
+
+Path enforcement cannot tell who wrote a file during a session. Every command the prompt tells the agent to run (here the step's check) has its writes counted against the agent's `writes`. When jochi asks the agent to run something with side effects, jochi must also undo those side effects; it cannot rely on the command's author to know.
+
 ## Fix approaches
 
 One entry per observation that has been worked on: the options considered, the one chosen, and why the others were rejected.
@@ -51,6 +57,19 @@ Revised 2026-12-22: the alias design was proposed, then dropped on the principle
 
 What remains for the trial: review checks still name `stage-N` explicitly, because jochi cannot know that a review's findings belong to the stage it reviews. They can read the valid step ids from `JOCHI_ANCESTORS` instead of hard-coding them. The adapter's receipt and baseline writes stay until D-02 is decided.
 
+### F-04 · Checks run inside the agent session, so their writes fail the pass
+
+**Status:** Implemented on branch `test-observation` ([STORY-058](features/live-test-observations/stories/STORY-058.md)), not committed
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Agents run the check through a jochi wrapper that undoes the check's writes; the runner's check run keeps its writes (D-04) | Chosen | Nothing for check authors to learn or configure, and existing checks with side effects work unchanged. |
+| A `workflow.json` key listing paths a check may write | Rejected | Configuration every author has to get right (L-04), and it would still let an agent's check run change those paths. |
+| An environment variable set only for the runner's check run, so a check skips side effects otherwise | Rejected | Every check author has to know and follow the convention. `JOCHI_STEP` already exists for F-01, but relying on it puts the burden back on the author. |
+| Stop telling the agent to run the check | Rejected | The agent loses its self-check, so more passes would fail. |
+
+Remaining risk: an agent that ignores the prompt and runs the bare check command hits F-04 again.
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -58,9 +77,9 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | Decision | Issues | Status |
 | --- | --- | --- |
 | [D-01](#d-01--aliases-map-to-step-ids-step-ids-stay-the-only-internal-owner) · Aliases map to step ids | F-01 | Superseded by D-03 |
-| [D-02](#d-02--check-side-effects-remain-undecided) · Check side effects remain undecided | F-04 | Open; D-04 proposed |
+| [D-02](#d-02--check-side-effects-remain-undecided) · Check side effects remain undecided | F-04 | Superseded by D-04 |
 | [D-03](#d-03--jochi-owns-the-owner-rule) · jochi owns the owner rule | F-01 | Accepted |
-| [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · Checks may write; only the runner's check run counts | F-04 | Proposed |
+| [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · Checks may write; only the runner's check run counts | F-04 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -76,7 +95,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 
 ### D-02 · Check side effects remain undecided
 
-**Status:** Open, resolution proposed in [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · **Issues:** [F-04](features/live-test-observations/F-04.md) · Related: [WATCH-011](features/backlog/WATCH-011.md)
+**Status:** Superseded by [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · **Issues:** [F-04](features/live-test-observations/F-04.md) · Related: [WATCH-011](features/backlog/WATCH-011.md)
 
 **Context:** The docs describe checks as read-only judges, but the trial's adapter writes a receipt and a baseline. How writes made by a check are attributed and committed is unspecified.
 
@@ -106,7 +125,7 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 
 ### D-04 · Checks may write; only the runner's check run counts
 
-**Status:** Proposed · **Issues:** [F-04](features/live-test-observations/F-04.md) · Resolves D-02 when accepted · Based on L-04
+**Status:** Accepted · **Issues:** [F-04](features/live-test-observations/F-04.md) · Supersedes D-02 · Based on L-04
 
 **Context:** The agent is told to run the step's check, so a check's writes made during the agent session count as the agent's edits and fail the pass when they fall outside `writes` (F-04, 3 passes lost in run-001). Writes from the runner's own check run are already committed with the pass by `git add -A`, but nothing documents or decides that.
 

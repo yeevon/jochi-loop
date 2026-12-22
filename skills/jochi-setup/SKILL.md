@@ -104,6 +104,8 @@ A check's exit code is authoritative: `0` passes. Otherwise it prints a JSON lis
 
 Output that is empty, not JSON, or malformed is itself reported as a failure.
 
+A check may write files, such as a receipt or a baseline. Only the runner's own check run keeps them; they are committed with the pass and need no `writes` entry. When the agent runs the check during its pass, the prompt has it use `tools/jochi-loop --run-check`, which undoes the check's writes.
+
 ## 5. Rules
 
 - Steps that may run at the same time (neither is an ancestor of the other) need disjoint `writes`; globs differing only in a wildcard segment count as overlapping.
@@ -124,6 +126,7 @@ Output that is empty, not JSON, or malformed is itself reported as a failure.
 | A `check-output` finding or a `check contract` stop | The check printed non-JSON, or named a sibling or downstream step id as `owner`. Print only a JSON list of `{owner, check, reason}`, and name only the active step or an ancestor (see `JOCHI_ANCESTORS`) when routing by step id. |
 | A `checks modified` stop | The step's agent needed to edit a protected path. Move what it must change out of `protected`, or into `writes`. |
 | `repeated <id>` after two tries (`<id>` is a failure hash) | The same failure identity, `(owner, check)` or `(owner, reason)`, came back. Drop the `check` name for failures whose text changes, or fix the cause. |
+| A `paths` finding names a file your check writes (a receipt or a baseline) | The agent ran the bare check command instead of the `tools/jochi-loop --run-check` form the prompt shows. Do not add the file to `writes`; check that the prompt file does not tell the agent to run the check another way. |
 | Every pass fails with a `paths` finding naming cache or build files | Running the check or tests creates untracked files outside `writes`. Add them to `.gitignore` and commit it. |
 
 ## 7. Hand-off

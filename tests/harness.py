@@ -100,6 +100,8 @@ for path in action.get('mkdir', []):
     (root / path).mkdir(parents=True, exist_ok=True)
 for git_args in action.get('git', []):
     subprocess.run(['git', '-C', str(root), *git_args], check=True, capture_output=True)
+for command in action.get('run', []):
+    subprocess.run(command, shell=True, cwd=str(root), capture_output=True)
 
 message = action.get('message', 'Completed pass.\\n')
 if 'stderr' in action:
@@ -227,7 +229,8 @@ class RepoHarness:
 
     Queued check results (set_checks) override whatever files the scripted agent writes.
     Check queue entries: findings, raw_stdout, stderr, exit, sleep.
-    Agent actions: write, delete, mkdir, git (list of argument lists), message, stderr, exit, sleep,
+    Agent actions: write, delete, mkdir, git (list of argument lists), run (shell commands run at the
+    root), message, stderr, exit, sleep,
     sleep_before, sync ({mark, wait_for, timeout}). Actions are a list (global call order) or a
     dict of per-step lists (needed when sessions run concurrently).
     """

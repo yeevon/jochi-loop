@@ -86,6 +86,55 @@ def revert_paths(workdir, paths):
         git(root, 'checkout', 'HEAD', '--', path)
 
 
+def _snapshot(target):
+    """What `target` holds now: a file's bytes and mode, a link's target, a directory, or None if absent."""
+    if target.is_symlink():
+        return ('link', os.readlink(target))
+    if target.is_file():
+        return ('file', target.read_bytes(), target.stat().st_mode & 0o7777)
+    if target.is_dir():
+        return ('dir',)
+    return None
+
+
+def _restore_snapshot(root, path, saved):
+    target = root / path
+    current = _snapshot(target)
+    if current == saved or saved == ('dir',):
+        return
+    if current == ('dir',):
+        shutil.rmtree(target)
+    elif current is not None:
+        target.unlink()
+    if saved is None:
+        _remove_empty_parents(root, target)
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if saved[0] == 'link':
+        os.symlink(saved[1], target)
+    else:
+        target.write_bytes(saved[1])
+        os.chmod(target, saved[2])
+
+
+def run_without_trace(workdir, command):
+    """Run shell `command` at the repository root, undo every file change it made, and return its exit code.
+
+    Agents run a step's check through this: only the runner's own check run may leave writes, so a
+    check that writes receipts or baselines never fails an agent's pass. Paths the agent had already
+    changed are put back exactly as the agent left them, paths that matched HEAD are restored from
+    HEAD, and ignored files are left alone.
+    """
+    root = Path(git(workdir, 'rev-parse', '--show-toplevel').strip())
+    before = {path: _snapshot(root / path) for path in changed_paths(root)}
+    try:
+        return subprocess.run(command, shell=True, cwd=root).returncode
+    finally:
+        revert_paths(root, [path for path in changed_paths(root) if path not in before])
+        for path, saved in before.items():
+            _restore_snapshot(root, path, saved)
+
+
 def next_run_id(workdir, runs_dir):
     """Smallest unused `run-NNN`, considering both run directories and `jochi/run-*` branches."""
     used = set()

@@ -2,13 +2,15 @@
 import json
 import os
 from pathlib import Path
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from jochi import runner as jochi
-from tests.harness import CHECK_SCRIPT, REPO_ROOT, STUB, TOOLS_JOCHI_LOOP, RepoHarness
+from tests.harness import CHECK_SCRIPT, PROTECTED, REPO_ROOT, STUB, TOOLS_JOCHI_LOOP, RepoHarness
 
 
 
@@ -208,6 +210,91 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
             calls = h.calls()
             self.assertEqual(len(calls), 2)
             self.assertTrue(all(Path(c['cwd']).resolve() == (h.root / 'sub').resolve() for c in calls))
+
+
+RECEIPT_CHECK = '''import pathlib, sys
+with open(sys.argv[1], 'a', encoding='utf-8') as log:
+    log.write('run\\n')
+receipt = pathlib.Path('receipts/step1.txt')
+receipt.parent.mkdir(exist_ok=True)
+with receipt.open('a', encoding='utf-8') as stream:
+    stream.write('run\\n')
+sys.exit(0 if pathlib.Path('out/alpha/one.json').is_file() else 1)
+'''
+
+
+class CheckSideEffectTests(unittest.TestCase):
+    # F-04 / D-04: an agent that runs the check as the prompt shows it does not fail its pass on the
+    # check's own writes; the runner's check run keeps its writes in the pass commit.
+    def run_receipt_pass(self, tmp, *, wrapped):
+        log = Path(tmp) / 'check-runs.log'
+        check = f'{sys.executable} checks/receipt.py {log}'
+        agent_command = f"{shlex.quote(str(jochi.CLI))} --run-check {shlex.quote(check)}" if wrapped else check
+        workflow = {
+            'parameters': ['item'],
+            'protected': list(PROTECTED),
+            'steps': [{'id': 'step1', 'prompt': 'prompts/step1.md', 'writes': ['out/{item}/*.json'], 'check': check}],
+        }
+        h = RepoHarness(
+            tmp, workflow=workflow, files={'checks/receipt.py': RECEIPT_CHECK},
+            actions=[{'write': {'out/alpha/one.json': {'ok': True}}, 'run': [agent_command]}],
+        )
+        state = h.run(limit=1)
+        return h, state, log, agent_command
+
+    def test_agent_check_run_through_the_prompt_command_leaves_no_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h, state, log, agent_command = self.run_receipt_pass(tmp, wrapped=True)
+            self.assertIn(f'Run `{agent_command}` from the repository root', h.calls()[0]['prompt'])
+            self.assertEqual(log.read_text(encoding='utf-8'), 'run\n' * 2)
+            self.assertEqual(state['stop_reason'], 'complete')
+            self.assertEqual(state['steps']['step1']['attempt_history'][-1]['outcome'], 'pass')
+            self.assertEqual(h.git('show', f"{state['branch']}:receipts/step1.txt"), 'run\n')
+            self.assertEqual(h.git('status', '--porcelain'), '')
+
+    def test_run_check_cli_runs_at_the_root_and_passes_output_and_exit_code_through(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            (h.root / 'out').mkdir()
+            command = "pwd; echo receipt > receipt.txt; echo oops >&2; exit 4"
+            result = subprocess.run(
+                ['bash', str(TOOLS_JOCHI_LOOP), '--run-check', command],
+                cwd=h.root / 'out', capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 4)
+            self.assertEqual(result.stdout, f'{h.root.resolve()}\n')
+            self.assertEqual(result.stderr, 'oops\n')
+            self.assertFalse((h.root / 'receipt.txt').exists())
+            self.assertEqual(h.subjects(), ['initial'])
+
+            outside = subprocess.run(
+                ['bash', str(TOOLS_JOCHI_LOOP), '--run-check', 'true'], cwd=tmp, capture_output=True, text=True,
+            )
+            self.assertEqual(outside.returncode, 1)
+            self.assertTrue(outside.stderr.startswith('jochi-loop stopped: git failed: rev-parse --show-toplevel'))
+
+    def test_run_check_flag_in_process_returns_the_check_exit_code_and_stops_outside_a_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            previous = os.getcwd()
+            try:
+                os.chdir(h.root)
+                self.assertEqual(jochi.main(['--run-check', 'echo x > receipt.txt; exit 5']), 5)
+                self.assertFalse((h.root / 'receipt.txt').exists())
+                os.chdir(tmp)
+                with patch('sys.stderr') as stderr:
+                    self.assertEqual(jochi.main(['--run-check', 'true']), 1)
+                written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+                self.assertTrue(written.startswith('jochi-loop stopped: git failed: rev-parse --show-toplevel'))
+            finally:
+                os.chdir(previous)
+
+    def test_bare_check_run_by_the_agent_still_fails_the_pass_on_its_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h, state, log, _ = self.run_receipt_pass(tmp, wrapped=False)
+            self.assertEqual(log.read_text(encoding='utf-8'), 'run\n' * 2)
+            self.assertEqual(state['steps']['step1']['findings'][0]['check'], 'paths')
+            self.assertIn('receipts/step1.txt', state['steps']['step1']['findings'][0]['reason'])
 
 
 class PathEnforcementTests(unittest.TestCase):

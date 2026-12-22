@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Start or resume an external jochi-loop run:
 #   tools/jochi-loop [--workflow PATH] [--param KEY=VALUE ...] [--agent NAME] [--agents PATH] [--resume] [--dry-run] [--limit N] [--max-workers N] [--timeout SECONDS]
+# Run a step's check for an agent, undoing the files it writes (the prompt shows this form):
+#   tools/jochi-loop --run-check COMMAND
 set -euo pipefail
 JOCHI_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ -x "${JOCHI_ROOT}/.venv/bin/python" ]]; then
