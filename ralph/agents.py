@@ -1,4 +1,8 @@
-"""Load, validate, and render declarative agents.json configurations."""
+"""Load, validate, and render declarative agents.json configurations.
+
+An agent is only a command template, so any tool that reads a prompt can be driven without
+the runner knowing which one it is.
+"""
 import os
 from pathlib import Path
 import re

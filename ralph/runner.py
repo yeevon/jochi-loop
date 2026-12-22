@@ -1,4 +1,8 @@
-"""External Ralph loop. Start one fresh agent session per pass and decide continuation from external checks."""
+"""External Ralph loop: one fresh agent session per pass, continuation decided by external checks.
+
+`Runner` wires the other modules together (workflow, agents, workspace, checks, state) and owns
+the CLI. It is the only module that prints, so the others can be tested without a run.
+"""
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +36,8 @@ PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 
 
 class Runner:
+    """One run: validate configuration, then execute passes until a stop reason is reached."""
+
     def __init__(self, root, *, workflow=None, params=None, agent=None, agents=None,
                  limit=None, resume=False, timeout=3600, out=print):
         self.root = Path(root).resolve()
@@ -238,6 +244,7 @@ class Runner:
         path.write_text(message or 'No final message.\n', encoding='utf-8')
 
     def one_pass(self):
+        """Run one agent pass: invoke, enforce paths and blockers, check, record, commit."""
         state = self.state
         state['agent'] = self.agent_name
         step_id = self.next_ready_step()
@@ -326,6 +333,7 @@ class Runner:
         return wf_ref, resolved, agents_cfg, agent_name, agent_entry
 
     def start(self):
+        """Prepare a fresh run on a new branch, or load and validate a resumed one."""
         if workspace.changed_paths(self.root):
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
         previous = state_store.load_state(self.root)
@@ -365,6 +373,7 @@ class Runner:
         self.state['step_id'] = self.next_ready_step()
 
     def run(self):
+        """Start (or resume) and run passes until stopped; return the final state."""
         self.start()
         while not self.state['finished']:
             self.one_pass()
@@ -376,6 +385,7 @@ class Runner:
         return self.state
 
     def dry_run(self):
+        """Validate everything `run()` would and return the resolved plan as text; changes nothing."""
         previous = state_store.load_state(self.root)
         if self.resume:
             wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)

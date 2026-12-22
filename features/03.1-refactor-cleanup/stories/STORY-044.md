@@ -1,6 +1,6 @@
 # STORY-044 · Add root `README.md`, module docstrings, and fix CLI usage drift
 
-**Proposed** · Phase C · Depends on: [STORY-043](STORY-043.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase C · Depends on: [STORY-043](STORY-043.md) · [Feature 03.1](../FEATURE.md)
 
 Document `jochi-loop` for users of the runner and for maintainers, now that module boundaries are final.
 

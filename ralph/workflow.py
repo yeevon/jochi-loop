@@ -1,4 +1,8 @@
-"""Load, validate, and resolve declarative workflow.json files."""
+"""Load, validate, and resolve declarative workflow.json files.
+
+Base of the import graph. Also holds `Stop` (the user-facing error), strict JSON loading, and
+segment-aware path globs, because every other module needs them.
+"""
 import heapq
 import json
 from pathlib import Path

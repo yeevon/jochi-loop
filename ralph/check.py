@@ -1,3 +1,4 @@
+"""Gate command: run the test modules listed in requirements.json, preferring the repo virtualenv."""
 import json
 import sys
 import unittest
