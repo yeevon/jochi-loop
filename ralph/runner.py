@@ -779,11 +779,13 @@ class Runner:
                             if dep_id == step_id and self_findings:
                                 dep_state['status'] = 'needs_retry'
                                 dep_state['findings'] = self_findings
+                                dep_state['retrigger_failures'] = {}
                             else:
                                 dep_state['status'] = 'pending'
                                 dep_state['findings'] = []
                                 dep_state['retrigger_findings'] = []
                                 dep_state['last_failure'] = None
+                                dep_state['retrigger_failures'] = {}
 
                         # Transition statuses and next ready step before evaluating repeated-failure stop.
                         state['step_id'] = self.next_ready_step()

@@ -49,3 +49,9 @@ In the redesigned story extractor, specialists depend on `roster` and a `reviewe
 | [STORY-024 · Add diamond workflow example and declare `after` in two-step example](stories/STORY-024.md) | STORY-023 |
 | [STORY-025 · Add standalone unit and stub-agent tests for DAG scheduling and retriggering](stories/STORY-025.md) | STORY-022, STORY-023, STORY-024 |
 | [STORY-026 · Prove Feature 03 on a real diamond workflow run with selective retriggering](stories/STORY-026.md) | STORY-025 |
+
+## Bugs
+
+| Bug | Severity | Status |
+| --- | --- | --- |
+| [BUG-007 · Resetting downstream dependents does not clear `retrigger_failures` in multi-tier DAGs](bugs/BUG-007.md) | Medium | Fixed |

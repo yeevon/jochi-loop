@@ -497,6 +497,86 @@ class CrossStepRetriggerTests(unittest.TestCase):
             self.assertEqual(final['stop_reason'], 'complete')
             self.assertEqual(final['passes'], 9)
 
+    def test_three_tier_upstream_retrigger_clears_stale_retrigger_failures_on_middle_tier(self):
+        # BUG-007 regression: A -> B -> C where C blames B (HB1), B blames A (HA1),
+        # A and B rebuild, and C emits HB1 against rebuilt B without premature 'repeated' stop.
+        tier_wf = {
+            'parameters': ['topic'],
+            'protected': ['checks/**', 'prompts/**', 'workflow.json', 'agents.json'],
+            'steps': [
+                {
+                    'id': 'step_a',
+                    'prompt': 'prompts/step_a.md',
+                    'writes': ['out/{topic}/part_a.json'],
+                    'check': f'{sys.executable} checks/verify.py step_a out/{{topic}}/part_a.json',
+                },
+                {
+                    'id': 'step_b',
+                    'after': ['step_a'],
+                    'prompt': 'prompts/step_b.md',
+                    'writes': ['out/{topic}/part_b.json'],
+                    'check': f'{sys.executable} checks/verify.py step_b out/{{topic}}/part_b.json',
+                },
+                {
+                    'id': 'reviewer',
+                    'after': ['step_b'],
+                    'prompt': 'prompts/reviewer.md',
+                    'writes': ['out/{topic}/review.json'],
+                    'check': f'{sys.executable} checks/verify.py reviewer out/{{topic}}/review.json',
+                },
+            ],
+        }
+        hb1 = {'owner': 'step_b', 'check': 'b-align', 'reason': 'step_b needs alignment'}
+        ha1 = {'owner': 'step_a', 'check': 'a-root', 'reason': 'step_a missing root field'}
+        with tempfile.TemporaryDirectory() as tmp:
+            h = DagHarness(
+                tmp,
+                workflow=tier_wf,
+                actions=[
+                    {'write': {'out/lantern/part_a.json': {'ok': True}}},
+                    {'write': {'out/lantern/part_b.json': {'ok': True}}},
+                    {'write': {'out/lantern/review.json': {'ok': True}}},
+                ],
+                check_queue=[
+                    {'exit': 0},  # pass 1: step_a passes
+                    {'exit': 0},  # pass 2: step_b passes
+                    {'exit': 1, 'findings': [hb1]},  # pass 3: reviewer blames step_b (HB1)
+                    {'exit': 1, 'findings': [ha1]},  # pass 4: step_b blames step_a (HA1) -> clears step_b.retrigger_failures
+                    {'exit': 0},  # pass 5: step_a passes
+                    {'exit': 0},  # pass 6: step_b rebuilds against new step_a and passes
+                    {'exit': 1, 'findings': [hb1]},  # pass 7: reviewer blames rebuilt step_b (HB1) -> must NOT stop yet!
+                    {'exit': 0},  # pass 8: step_b passes own check without fixing HB1
+                    {'exit': 1, 'findings': [hb1]},  # pass 9: second consecutive HB1 against same step_a -> stops 'repeated'!
+                ],
+            )
+            with patch.dict(os.environ, h.env()):
+                r = h.runner(limit=15)
+                r.start()
+                for _ in range(4):
+                    r.one_pass()
+                snap4 = h.state()
+                self.assertEqual(snap4['steps']['step_a']['status'], 'needs_retry')
+                self.assertEqual(snap4['steps']['step_b']['status'], 'pending')
+                self.assertEqual(snap4['steps']['step_b']['retrigger_failures'], {})
+
+                for _ in range(3):  # passes 5, 6, 7
+                    r.one_pass()
+                snap7 = h.state()
+                # Pass 7 retriggered step_b cleanly rather than halting prematurely!
+                self.assertIsNone(snap7['stop_reason'])
+                self.assertFalse(snap7['finished'])
+                self.assertEqual(snap7['step_id'], 'step_b')
+                self.assertEqual(snap7['steps']['step_b']['status'], 'needs_retry')
+
+                while not r.state['finished']:
+                    r.one_pass()
+
+            final = h.state()
+            h.assert_runner_commits(self, final)
+            self.assertEqual(final['passes'], 9)
+            self.assertEqual(final['stop_reason'], 'repeated ' + ralph.failure_id([hb1]))
+            self.assertEqual(final['step_id'], 'step_b')
+
     def test_invalid_finding_owners_halt_immediately_with_check_contract(self):
         cases = [
             (
