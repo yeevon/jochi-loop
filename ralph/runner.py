@@ -1,7 +1,6 @@
 """External Ralph loop. Start one fresh agent session per pass and decide continuation from external checks."""
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-from ralph import workspace
+from ralph import checks, workspace
+from ralph.checks import failure_id
 from ralph.agents import (
     load_agents,
     render_agent_invocation,
@@ -20,7 +20,6 @@ from ralph.workflow import (
     Stop,
     load_json,
     load_workflow,
-    loads_json,
     normalize_workflow_ref,
     parse_params,
     resolve_workflow,
@@ -35,15 +34,6 @@ RUNNER_PROTECTED = ('.ralph/**', '.ralph')
 COMMON_WRITES = ('blocked.json',)
 DEFAULT_LIMIT = 20
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
-
-
-def failure_id(findings):
-    """Stable across order. Hashes (owner, check) when check is present, else (owner, reason)."""
-    pairs = sorted({
-        (f['owner'], f['check'] if f.get('check') else f['reason'])
-        for f in findings
-    })
-    return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()[:12]
 
 
 class Runner:
@@ -418,80 +408,6 @@ class Runner:
                 return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n'
             return ''
 
-    def run_check(self, step):
-        """Execute step check command in repo root and return (exit_code, findings)."""
-        step_id = step['id']
-        try:
-            result = subprocess.run(
-                step['check'],
-                shell=True,
-                cwd=self.root,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return 1, [{
-                'owner': step_id,
-                'check': 'timeout',
-                'reason': f"Check command timed out after {self.timeout}s: {step['check']}",
-            }]
-
-        if result.returncode == 0:
-            return 0, []
-
-        return result.returncode, self._parse_check_findings(
-            step_id, result.returncode, result.stdout, result.stderr
-        )
-
-    def _parse_check_findings(self, step_id, returncode, stdout, stderr):
-        def bad_output(message):
-            snippets = []
-            if stdout and stdout.strip():
-                snippets.append('stdout: ' + stdout.strip()[:400])
-            if stderr and stderr.strip():
-                snippets.append('stderr: ' + stderr.strip()[:400])
-            context = f" ({'; '.join(snippets)})" if snippets else ' (empty output)'
-            return [{
-                'owner': step_id,
-                'check': 'check-output',
-                'reason': f'Check exited {returncode} with invalid findings output: {message}{context}',
-            }]
-
-        if not stdout or not stdout.strip():
-            return bad_output('stdout was empty')
-        try:
-            raw = loads_json(stdout)
-        except ValueError as exc:
-            return bad_output(f'invalid JSON: {exc}')
-
-        if not isinstance(raw, list) or not raw:
-            return bad_output('expected a non-empty JSON list of findings')
-
-        parsed = []
-        for idx, item in enumerate(raw):
-            if not isinstance(item, dict):
-                return bad_output(f'finding[{idx}] is not an object')
-            owner = item.get('owner')
-            reason = item.get('reason')
-            if not isinstance(owner, str) or not owner.strip():
-                return bad_output(f"finding[{idx}] missing non-empty 'owner'")
-            if not isinstance(reason, str) or not reason.strip():
-                return bad_output(f"finding[{idx}] missing non-empty 'reason'")
-            finding = {'owner': owner, 'reason': reason}
-            if 'check' in item and item['check'] is not None:
-                check_val = item['check']
-                if not isinstance(check_val, str) or not check_val.strip():
-                    return bad_output(f"finding[{idx}] 'check' must be a non-empty string")
-                finding['check'] = check_val
-            elif 'id' in item and item['id'] is not None:
-                id_val = item['id']
-                if not isinstance(id_val, str) or not id_val.strip():
-                    return bad_output(f"finding[{idx}] 'id' must be a non-empty string")
-                finding['check'] = id_val
-            parsed.append(finding)
-        return parsed
-
     # Pass handling
 
     def log(self, step_id, passes, exit_code, failure, base):
@@ -557,7 +473,7 @@ class Runner:
             outcome = 'blocked'
             log_failure = 'blocked'
         else:
-            check_rc, check_findings = self.run_check(step)
+            check_rc, check_findings = checks.run_check(self.root, step, timeout=self.timeout)
             if guard_findings:
                 # Tainted pass: never retrigger upstream steps; record self-owned findings on active step only.
                 self_findings = guard_findings + [f for f in check_findings if f['owner'] == step_id]
@@ -580,11 +496,9 @@ class Runner:
                 outcome = 'pass'
                 log_failure = None
             else:
-                allowed_list = [step_id, *self.workflow['ancestors'][step_id]]
-                allowed_set = set(allowed_list)
-                bad_owners = list(dict.fromkeys(
-                    f['owner'] for f in check_findings if f['owner'] not in allowed_set
-                ))
+                bad_owners, allowed_list = checks.invalid_owners(
+                    step_id, self.workflow['ancestors'][step_id], check_findings
+                )
                 if bad_owners:
                     bad_display = ', '.join(bad_owners)
                     allowed_display = ', '.join(allowed_list)

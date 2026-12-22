@@ -1,6 +1,6 @@
 # STORY-040 · Extract `ralph/checks.py` for check execution, finding parsing, and owner validation
 
-**Proposed** · Phase C · Depends on: [STORY-038](STORY-038.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase C · Depends on: [STORY-038](STORY-038.md) · [Feature 03.1](../FEATURE.md)
 
 Move the external check contract out of `Runner` so it can be tested directly and reused by Feature 04 per worktree.
 

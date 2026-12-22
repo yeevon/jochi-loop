@@ -5,6 +5,7 @@
     "tests.test_runner",
     "tests.test_dag",
     "tests.test_guards",
-    "tests.test_workspace"
+    "tests.test_workspace",
+    "tests.test_checks"
   ]
 }
