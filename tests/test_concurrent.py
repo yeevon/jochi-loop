@@ -1,0 +1,184 @@
+"""Concurrent batch tests (Feature 04): overlap, attribution, in-order application, and limits."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ralph import runner as ralph
+from tests.harness import RepoHarness, diamond_workflow
+from tests.test_isolation import IsolationCase
+
+ROSTER = {'write': {'out/lantern/roster.json': {'ok': True}}}
+
+
+def part(name, **extra):
+    return {'write': {f'out/lantern/part_{name}.json': {'ok': True}}, **extra}
+
+
+def finding(owner, check='c'):
+    return {'owner': owner, 'check': check, 'reason': f'{check} failed'}
+
+
+class ConcurrentCase(IsolationCase):
+    def harness(self, name='h', **options):
+        root = Path(self.tmp.name).resolve() / name
+        root.mkdir()
+        return RepoHarness(root, workflow=diamond_workflow(), **options)
+
+    def step(self, state, step_id):
+        return state['steps'][step_id]
+
+    def outcomes(self, state, step_id):
+        return [(a['pass'], a['outcome']) for a in self.step(state, step_id)['attempt_history']]
+
+
+class ConcurrentDispatchTests(ConcurrentCase):
+    def test_siblings_overlap_in_time_in_distinct_copies_and_finish_the_diamond(self):
+        h = self.harness(actions={
+            'roster': [ROSTER],
+            'step_a': [part('a', sync={'mark': 'a', 'wait_for': 'b'})],
+            'step_b': [part('b', sync={'mark': 'b', 'wait_for': 'a'})],
+            'reviewer': [{'write': {'out/lantern/review.json': {'ok': True}}}],
+        })
+        state = h.run(max_workers=2, limit=10)
+        self.assertEqual(state['stop_reason'], 'complete')
+        self.assertEqual(state['passes'], 4)
+        calls = {c['prompt'].splitlines()[0].split('Step ')[1]: c for c in h.calls()}
+        workdirs = {sid: c['args'][c['args'].index('-C') + 1] for sid, c in calls.items()}
+        self.assertEqual(len(set(workdirs.values())), 4)
+        self.assertNotIn(str(h.root), workdirs.values())
+        self.assertEqual(
+            [s.split(' ', 2)[2] for s in reversed(h.subjects()[:4])],
+            ['roster pass 1 pass', 'step_a pass 2 pass', 'step_b pass 3 pass', 'reviewer pass 4 pass'],
+        )
+        self.assert_no_copies(h)
+
+    def test_batch_is_capped_by_max_workers_and_by_the_remaining_pass_limit(self):
+        h = self.harness(actions={'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')]})
+        state = h.run(max_workers=2, limit=2)
+        self.assertEqual((state['passes'], state['stop_reason']), (2, 'limit'))
+        self.assertEqual(h.called_steps(), ['roster', 'step_a'])
+        self.assertEqual(self.step(state, 'step_b')['attempt_history'], [])
+
+    def test_stray_edit_is_attributed_to_its_step_while_the_sibling_passes_cleanly(self):
+        h = self.harness(actions={
+            'roster': [ROSTER],
+            'step_a': [part('a', write={'out/lantern/part_a.json': {'ok': True}, 'stray.txt': 's'})],
+            'step_b': [part('b')],
+        })
+        state = h.run(max_workers=2, limit=3)
+        a, b = self.step(state, 'step_a'), self.step(state, 'step_b')
+        self.assertEqual(a['status'], 'needs_retry')
+        self.assertEqual((a['findings'][0]['owner'], a['findings'][0]['check']), ('step_a', 'paths'))
+        self.assertEqual((b['status'], b['findings']), ('passed', []))
+        self.assertFalse((h.root / 'stray.txt').exists())
+        self.assertTrue((h.root / 'out/lantern/part_b.json').is_file())
+        self.assert_no_copies(h)
+
+    def test_protected_edit_halts_discards_the_sibling_and_leaves_the_main_tree_untouched(self):
+        h = self.harness(actions={
+            'roster': [ROSTER],
+            'step_a': [{'write': {'checks/verify.py': 'pass\n', 'out/lantern/part_a.json': {'ok': True}}}],
+            'step_b': [part('b')],
+        })
+        out = []
+        state = h.run(max_workers=2, limit=10, out=out.append)
+        self.assertEqual(state['stop_reason'], 'checks modified')
+        self.assertEqual(self.outcomes(state, 'step_a'), [(2, 'checks-modified')])
+        self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'discarded')])
+        self.assertEqual(self.step(state, 'step_b')['status'], 'pending')
+        self.assertTrue(any('step step_a' in line and 'checks/verify.py' in line for line in out))
+        self.assertFalse((h.root / 'out/lantern/part_a.json').exists())
+        self.assertFalse((h.root / 'out/lantern/part_b.json').exists())
+        self.assertEqual(h.git('show', 'HEAD:checks/verify.py'), h.git('show', f'{h.base_sha}:checks/verify.py'))
+        self.assertEqual(h.git('status', '--porcelain'), '')
+        self.assertIn('step_b pass 3 discarded', h.subjects()[0])
+        self.assert_no_copies(h)
+
+    def test_a_check_blaming_a_shared_ancestor_supersedes_the_later_sibling(self):
+        h = self.harness(
+            actions={'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')]},
+            check_queue=[{'exit': 0}, {'exit': 1, 'findings': [finding('roster', 'bad_roster')]}],
+        )
+        state = h.run(max_workers=2, limit=3)
+        self.assertEqual(self.outcomes(state, 'step_a'), [(2, ralph.failure_id([finding('roster', 'bad_roster')]))])
+        self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'superseded')])
+        b = self.step(state, 'step_b')
+        self.assertEqual((b['status'], b['last_failure'], b['retrigger_failures']), ('pending', None, {}))
+        self.assertEqual(self.step(state, 'roster')['status'], 'needs_retry')
+        self.assertFalse((h.root / 'out/lantern/part_b.json').exists())
+        self.assertIn('step_b pass 3 superseded', h.subjects()[0])
+
+    def test_finishing_order_never_changes_state_or_commits(self):
+        results = []
+        for name, delays in (('a_first', (0, 0.6)), ('b_first', (0.6, 0))):
+            h = self.harness(name, actions={
+                'roster': [ROSTER],
+                'step_a': [part('a', sleep_before=delays[0])],
+                'step_b': [part('b', sleep_before=delays[1])],
+                'reviewer': [{'write': {'out/lantern/review.json': {'ok': True}}}],
+            })
+            state = h.run(max_workers=2, limit=10)
+            results.append((state['steps'], [s.split(' ', 2)[2] for s in h.subjects()[:4]]))
+        self.assertEqual(results[0], results[1])
+
+    def test_two_valid_blockers_stop_blocked_on_the_first_member_and_discard_the_other(self):
+        blocker = lambda who: {'write': {'blocked.json': {'owner': who, 'reason': 'r', 'evidence': ['e']}}}
+        h = self.harness(actions={'roster': [ROSTER], 'step_a': [blocker('step_a')], 'step_b': [blocker('step_b')]})
+        state = h.run(max_workers=2, limit=10)
+        self.assertEqual(state['stop_reason'], 'blocked')
+        self.assertEqual(self.outcomes(state, 'step_a'), [(2, 'blocked')])
+        self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'discarded')])
+        self.assertEqual(json.loads((h.root / 'blocked.json').read_text(encoding='utf-8'))['owner'], 'step_a')
+        self.assert_no_copies(h)
+
+    def test_repeated_stop_keeps_applying_siblings_and_the_first_stop_reason_wins(self):
+        fa, fb = finding('step_a', 'fa'), finding('step_b', 'fb')
+        h = self.harness(
+            actions={'roster': [ROSTER], 'step_a': [part('a')] * 2, 'step_b': [part('b')] * 2},
+            check_queue=[
+                {'exit': 0},
+                {'exit': 1, 'findings': [fa]}, {'exit': 1, 'findings': [fb]},
+                {'exit': 1, 'findings': [fa]}, {'exit': 1, 'findings': [fb]},
+            ],
+        )
+        state = h.run(max_workers=2, limit=10)
+        self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([fa]))
+        self.assertEqual([o for _, o in self.outcomes(state, 'step_b')], [ralph.failure_id([fb])] * 2)
+        self.assertEqual(state['passes'], 5)
+
+    def test_repeated_stop_still_applies_a_clean_sibling(self):
+        fa = finding('step_a', 'fa')
+        h = self.harness(
+            actions={'roster': [ROSTER], 'step_a': [part('a')] * 2, 'step_b': [part('b')]},
+            check_queue=[
+                {'exit': 0},
+                {'exit': 1, 'findings': [fa]}, {'exit': 0},
+                {'exit': 1, 'findings': [fa]},
+            ],
+        )
+        state = h.run(max_workers=2, limit=10)
+        self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([fa]))
+        self.assertEqual(self.step(state, 'step_b')['status'], 'passed')
+        self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'pass')])
+
+    def test_a_worker_error_removes_every_copy_and_saves_nothing_from_the_batch(self):
+        h = self.harness(actions={'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')]})
+        real_invoke = ralph.Runner.invoke
+
+        def invoke(runner, text, workdir=None):
+            if 'Step step_b' in text.splitlines()[0]:
+                raise ralph.Stop('worker failed')
+            return real_invoke(runner, text, workdir=workdir)
+
+        with patch.object(ralph.Runner, 'invoke', invoke):
+            with self.assertRaisesRegex(ralph.Stop, 'worker failed'):
+                h.run(max_workers=2, limit=10)
+        self.assertEqual(h.state()['passes'], 1)
+        self.assertFalse((h.root / 'out/lantern/part_a.json').exists())
+        self.assert_no_copies(h)
+
+
+if __name__ == '__main__':
+    unittest.main()

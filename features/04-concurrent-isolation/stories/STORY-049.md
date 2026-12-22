@@ -1,6 +1,6 @@
 # STORY-049 · Dispatch ready steps concurrently and apply their results in order
 
-**Proposed** · Depends on: [STORY-048](STORY-048.md) · [Feature 04](../FEATURE.md)
+**Implemented** · Depends on: [STORY-048](STORY-048.md) · [Feature 04](../FEATURE.md)
 
 Run each batch from `ready_batch` concurrently, then apply results one at a time following the STORY-046 decisions.
 

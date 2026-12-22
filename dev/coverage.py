@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 import tempfile
+import threading
 import trace
 import unittest
 from pathlib import Path
@@ -32,6 +33,8 @@ def measure():
         suite = unittest.defaultTestLoader.discover(str(ROOT), top_level_dir=str(ROOT))
         return runner.run(suite)
 
+    # `runfunc` traces only this thread; the concurrent runner's worker threads need the tracer too.
+    threading.settrace(tracer.globaltrace)
     result = tracer.runfunc(run_suite)
     if not result.wasSuccessful():
         sys.exit("dev/coverage: test suite failed; coverage is not meaningful")

@@ -27,6 +27,10 @@ Read the rendered prompt for this pass:
 
 Edits outside the declared `writes` globs are reverted and fail the pass. Any edit to `protected` paths or `.ralph/**` immediately halts the run.
 
+## Isolated working copy
+
+When the run uses concurrent steps, your working directory is a temporary copy of the repository at the current commit, and other steps may be running in their own copies at the same time. Work only on the active step. Only the files matching your `writes` globs are copied back; anything else you change is discarded and reported as a `paths` finding. Commits you make inside the copy are discarded too. The `check` command still runs from the repository root of that copy, and it is run again in the main repository after your files are copied back.
+
 ## Output
 
 - The active step's declared output files (or repo-root `blocked.json` if blocked)

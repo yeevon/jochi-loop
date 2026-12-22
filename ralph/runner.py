@@ -4,6 +4,7 @@
 the CLI. It is the only module that prints, so the others can be tested without a run.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
@@ -33,6 +34,7 @@ from ralph.workflow import (
 
 RUNNER_PROTECTED = ('.ralph/**', '.ralph')
 COMMON_WRITES = ('blocked.json',)
+HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract')
 DEFAULT_LIMIT = 20
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 
@@ -190,8 +192,12 @@ class Runner:
 
     # Agent and external check execution
 
-    def invoke(self, text, label, workdir=None):
-        """One fresh, non-resumed agent session. Its final message is kept for the record only."""
+    def invoke(self, text, workdir=None):
+        """One fresh, non-resumed agent session; return (final message, timed out).
+
+        Never prints, so it is safe to call from a worker thread. The final message is kept
+        for the record only.
+        """
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             prompt_path = tmp_path / 'prompt.md'
@@ -224,32 +230,31 @@ class Runner:
                     ) from exc
                 raise Stop(f'Agent executable not found for {self.agent_name!r}: {command[0]}') from exc
             except subprocess.TimeoutExpired as exc:
-                self.out(f'{label} timed out after {self.timeout}s')
                 if uses_message_file:
-                    return message_path.read_text(encoding='utf-8') if message_path.is_file() else ''
+                    return (message_path.read_text(encoding='utf-8') if message_path.is_file() else ''), True
                 out = exc.stdout
                 if isinstance(out, bytes):
                     out = out.decode('utf-8', errors='replace')
-                return out if (out and out.strip()) else ''
+                return (out if (out and out.strip()) else ''), True
 
             if uses_message_file:
                 if message_path.is_file():
                     content = message_path.read_text(encoding='utf-8')
                     if content and content.strip():
-                        return content
+                        return content, False
                 details = '\n'.join(
                     part.strip() for part in (result.stdout, result.stderr) if part and part.strip()
                 )
                 if details:
-                    return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n'
-                return ''
+                    return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n', False
+                return '', False
 
             if result.stdout and result.stdout.strip():
-                return result.stdout
+                return result.stdout, False
             if result.stderr and result.stderr.strip():
                 details = result.stderr.strip()
-                return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n'
-            return ''
+                return f'No final message (agent exited {result.returncode}).\n\n{details[-1000:]}\n', False
+            return '', False
 
     # Pass handling
 
@@ -271,40 +276,92 @@ class Runner:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(message or 'No final message.\n', encoding='utf-8')
 
+    def pass_prompt(self, step_id):
+        step_state = self.state['steps'][step_id]
+        findings = list(step_state['retrigger_findings']) + list(step_state['findings'])
+        return self.prompt(self.workflow['steps_by_id'][step_id], findings)
+
     def one_pass(self):
-        """Run one agent pass: invoke, enforce paths and blockers, check, record, commit."""
+        """Run one pass, or one concurrent batch of passes when `max_workers` is above 1."""
         state = self.state
         state['agent'] = self.agent_name
-        step_id = self.next_ready_step()
-        if step_id is None:
+        # Passes are never cut below one so a direct call past the limit still runs one pass.
+        size = 1 if self.max_workers == 1 else max(1, min(self.max_workers, self.limit - state['passes']))
+        batch = state_store.ready_batch(state, self.workflow, size)
+        if not batch:
             state['step_id'] = None
             state['stop_reason'] = 'complete'
             state['finished'] = True
             return
-        state['step_id'] = step_id
-        step = self.workflow['steps_by_id'][step_id]
-
-        state['passes'] += 1
-        passes = state['passes']
         base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
-        step_state = state['steps'][step_id]
-        active_findings = list(step_state['retrigger_findings']) + list(step_state['findings'])
-        text = self.prompt(step, active_findings)
-        label = f'Pass {passes} ({step_id})'
-        if self.max_workers > 1:
-            copy = workspace.create_copy(self.root, base, state['run_id'], step_id)
-            try:
-                message = self.invoke(text, label, workdir=copy)
-                halted, guard_findings, notices = workspace.enforce_copy_paths(
-                    copy, self.root, base, step_id, self.writable_globs(step), self.protected_globs()
-                )
-            finally:
-                workspace.remove_copy(self.root, copy)
+        members = [(step_id, state['passes'] + offset) for offset, step_id in enumerate(batch, start=1)]
+        if self.max_workers == 1:
+            self.single_tree_pass(*members[0], base)
         else:
-            message = self.invoke(text, label)
-            halted, guard_findings, notices = workspace.enforce_paths(
-                self.root, step_id, self.writable_globs(step), self.protected_globs()
-            )
+            self.concurrent_batch(members, base)
+
+    def single_tree_pass(self, step_id, passes, base):
+        step = self.workflow['steps_by_id'][step_id]
+        self.state['step_id'] = step_id
+        self.state['passes'] = passes
+        message, timed_out = self.invoke(self.pass_prompt(step_id))
+        if timed_out:
+            self.out(f'Pass {passes} ({step_id}) timed out after {self.timeout}s')
+        halted, guard_findings, notices = workspace.enforce_paths(
+            self.root, step_id, self.writable_globs(step), self.protected_globs()
+        )
+        self.finish_pass(step_id, passes, base, message, halted, guard_findings, notices)
+
+    def concurrent_batch(self, members, base):
+        """Run the members in isolated copies at once, then apply their results in canonical order."""
+        state = self.state
+        prompts = {step_id: self.pass_prompt(step_id) for step_id, _ in members}
+        created = []
+        try:
+            results = self.dispatch(members, base, prompts, created)
+            discard = False
+            for step_id, passes in members:
+                message, timed_out, copy = results[step_id]
+                if discard:
+                    self.record_unapplied(step_id, passes, base, message, 'discarded')
+                elif step_id not in state_store.ready_steps(state, self.workflow):
+                    self.record_unapplied(step_id, passes, base, message, 'superseded')
+                else:
+                    step = self.workflow['steps_by_id'][step_id]
+                    state['step_id'] = step_id
+                    if timed_out:
+                        self.out(f'Pass {passes} ({step_id}) timed out after {self.timeout}s')
+                    halted, guard_findings, notices = workspace.enforce_copy_paths(
+                        copy, self.root, base, step_id, self.writable_globs(step), self.protected_globs()
+                    )
+                    outcome = self.finish_pass(step_id, passes, base, message, halted, guard_findings, notices)
+                    discard = outcome in HALTING_OUTCOMES
+        finally:
+            for copy in created:
+                workspace.remove_copy(self.root, copy)
+
+    def dispatch(self, members, base, prompts, created):
+        """Run every member's agent session on a thread pool; return {step_id: (message, timed_out, copy)}.
+
+        Workers only create a copy, invoke the agent, and return: they never touch run state,
+        `.ralph/`, the main tree, or `self.out`.
+        """
+        run_id = self.state['run_id']
+
+        def work(step_id):
+            copy = workspace.create_copy(self.root, base, run_id, step_id)
+            created.append(copy)
+            message, timed_out = self.invoke(prompts[step_id], workdir=copy)
+            return message, timed_out, copy
+
+        with ThreadPoolExecutor(max_workers=len(members)) as pool:
+            futures = [(step_id, pool.submit(work, step_id)) for step_id, _ in members]
+            return {step_id: future.result() for step_id, future in futures}
+
+    def finish_pass(self, step_id, passes, base, message, halted, guard_findings, notices):
+        """Inspect the blocker, run the check, transition, and record; return the outcome."""
+        state = self.state
+        first_stop = state['stop_reason']
         blocker = None
         if not halted:
             blocker, found, more = workspace.inspect_blocker(self.root, step_id)
@@ -321,15 +378,30 @@ class Runner:
             state['stop_reason'] = 'blocked'
             outcome = log_failure = 'blocked'
         else:
+            step = self.workflow['steps_by_id'][step_id]
             check_rc, check_findings = checks.run_check(self.root, step, timeout=self.timeout)
             outcome, log_failure, notice = state_store.apply_check_result(
                 state, self.workflow, step_id, guard_findings, check_findings
             )
             if notice:
                 self.out(notice)
+        if first_stop:
+            # Within a batch the first stop reason wins.
+            state['stop_reason'] = first_stop
 
         exit_code = check_rc if check_rc else (0 if outcome == 'pass' else 1)
-        step_state['attempt_history'].append({
+        self.record_pass(step_id, passes, base, message, outcome, exit_code, log_failure)
+        return outcome
+
+    def record_unapplied(self, step_id, passes, base, message, outcome):
+        """Record a batch member whose result was not applied (`superseded` or `discarded`)."""
+        self.record_pass(step_id, passes, base, message, outcome, 1, outcome)
+
+    def record_pass(self, step_id, passes, base, message, outcome, exit_code, log_failure):
+        """Append the attempt, write the pass message and progress line, save state, and commit."""
+        state = self.state
+        state['passes'] = passes
+        state['steps'][step_id]['attempt_history'].append({
             'pass': passes,
             'agent': self.agent_name,
             'exit_code': exit_code,

@@ -20,7 +20,8 @@ Tick each item against the diff. A removed or weakened guard is a blocking findi
 - [ ] Workflow, params, and agent conflict checks, and state-file validation on resume.
 - [ ] Runner commit per pass with subject `ralph <run_id> <step> pass <n> <outcome>`.
 - [ ] Agent and check timeouts; executable and `cwd` validation.
-- [ ] Every CLI flag: `--workflow`, `--param`, `--agent`, `--agents`, `--resume`, `--dry-run`, `--limit`, `--timeout`.
+- [ ] Every CLI flag: `--workflow`, `--param`, `--agent`, `--agents`, `--resume`, `--dry-run`, `--limit`, `--max-workers`, `--timeout`.
+- [ ] Concurrent execution (`--max-workers` above 1): overlapping-`writes` refusal before pass 0 and in `--dry-run`; per-copy protected halt that copies nothing back; copy-back allowlist (only the step's `writes` plus `blocked.json`, never `..` or absolute paths); working-copy cleanup on pass, failure, timeout, error, and interrupt, plus pruning at start; in-order result application with `superseded` and `discarded` outcomes and first-stop-wins; worker threads never touch state, `.ralph/`, the main tree, or `out`.
 
 ## Review dimensions
 - Module boundaries and import graph (acyclic, `workflow` at the base).

@@ -29,6 +29,7 @@ Bundled examples to copy from: `examples/two-step/` (linear) and `examples/diamo
 | `--resume` | Resume the unfinished run saved in `.ralph/state.json`. |
 | `--dry-run` | Validate everything and print the resolved plan; changes nothing. |
 | `--limit N` | Maximum passes for this invocation's run (default 20, minimum 1). |
+| `--max-workers N` | Run up to N ready steps at once, each in its own isolated working copy (default 1: one step at a time in the main tree). See [Concurrent steps](#concurrent-steps). |
 | `--timeout SECONDS` | Timeout for each agent session and each check command (default 3600). |
 
 Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `Ralph stopped: <reason>` to stderr.
@@ -62,7 +63,7 @@ A run refuses to start on a dirty working tree and refuses to start while an unf
 - `parameters`: names you must supply with `--param`. `{name}` placeholders are substituted in `protected`, `writes`, `check`, and prompt files. Unknown placeholders are rejected before any pass runs.
 - `protected`: path globs the agent may never touch. `.ralph/**` is always protected.
 - `steps[].id`: unique step name. `prompt`: instructions file (relative to the repository root). `writes`: the only paths this step may change (plus a root `blocked.json`). `check`: a shell command run from the repository root after every pass.
-- `steps[].after` (optional): step IDs that must pass first. Omitting it everywhere gives a linear workflow in declared order. Steps run one at a time in topological order, ties broken by declaration order. Cycles and unknown IDs are rejected.
+- `steps[].after` (optional): step IDs that must pass first. Omitting it everywhere gives a linear workflow in declared order. Steps run in topological order, ties broken by declaration order; one at a time by default, or concurrently with `--max-workers`. Cycles and unknown IDs are rejected.
 - Globs are segment-aware: `*` stays within one path segment, `**` crosses directories.
 
 ### Enforcement after every pass
@@ -72,6 +73,17 @@ Edits outside the step's `writes` are reverted and reported as a `paths` finding
 ### Retriggering
 
 A downstream step's check may report findings owned by one of its ancestors. The runner marks that ancestor `needs_retry` with those findings, resets its descendants, and reruns it, so a reviewer step can send work back to the specialist at fault without rerunning unrelated siblings. The same failure repeating (same owner and check) stops the run as `repeated <id>`.
+
+### Concurrent steps
+
+With `--max-workers N` above 1, steps whose `after` dependencies have all passed run at the same time:
+
+- **Disjoint `writes`.** Before pass 0 (and in `--dry-run`) every pair of steps where neither is an ancestor of the other must have `writes` globs that cannot match the same path; otherwise the run refuses to start and names both steps and globs. The check is conservative: two globs that differ only in a wildcard segment (for example `out/a_*.json` and `out/b_*.json`) count as overlapping. A root `blocked.json` is exempt. `--resume` may change `--max-workers`; the check runs again for the new value.
+- **Isolation.** Every step runs in its own temporary `git worktree` of the current commit, outside the repository, and `{workdir}` in `agents.json` is that copy. An agent executable given under `{workdir}` must be tracked at `HEAD`, or it would be missing from the copy. Untracked and ignored files are not present in a copy.
+- **Attribution.** After a session the runner compares the copy to its base commit (including anything the agent committed inside the copy, which is discarded). A change to a protected path halts the run (`checks modified`) naming the step, and nothing is copied back. A change outside the step's `writes` is a `paths` finding for that step and is never copied back. Only the step's own allowed files reach the main tree.
+- **Checks and commits stay serial.** Each step's `check` runs in the main tree after its outputs are copied back. The runner waits for the whole batch, then applies results one at a time in topological order, writing one commit per pass, so state, progress, and git never race and results do not depend on which agent finished first. Each dispatched session is its own pass, and a batch never exceeds the remaining pass limit.
+- **Outcomes that were not applied.** A member whose earlier sibling's check sent work back to a shared ancestor is committed with outcome `superseded` and its outputs are not copied back. After a halt (`checks modified`, `blocked`, `check contract`) the remaining members are committed as `discarded`. A `repeated` stop does not discard siblings. The first stop reason wins. Both outcomes appear in `attempt_history`, and those steps run again on resume.
+- **Cleanup.** Working copies are removed after every batch, including on failure, timeout, error, and interrupt. Copies orphaned by a killed runner are pruned at the next start.
 
 ## Check commands and the findings contract
 
@@ -133,7 +145,7 @@ Modules (`workflow` is the base; `runner` is the top):
 | --- | --- |
 | `ralph/workflow.py` | Load, validate, and resolve `workflow.json`; parameters and globs |
 | `ralph/agents.py` | Load, validate, and render `agents.json` |
-| `ralph/workspace.py` | Git operations, change detection, path enforcement, blockers |
+| `ralph/workspace.py` | Git operations, change detection, path enforcement, working copies, blockers |
 | `ralph/checks.py` | Check execution, findings contract, failure ids |
 | `ralph/state.py` | `.ralph/` paths, persistence, scheduling, validation, pass transitions |
 | `ralph/runner.py` | `Runner` orchestration and the CLI |

@@ -64,9 +64,32 @@ with log.open('a', encoding='utf-8') as stream:
         prompt=prompt,
     )) + '\\n')
 
-calls = sum(1 for _ in log.open(encoding='utf-8'))
+def step_of(text):
+    return text.splitlines()[0].split('Step ', 1)[-1].strip() if text else ''
+
 actions = json.loads(Path(os.environ['STUB_ACTIONS']).read_text(encoding='utf-8'))
-action = actions[calls - 1] if calls <= len(actions) else {{}}
+if isinstance(actions, dict):
+    # Per-step action lists: concurrent sessions cannot rely on global call order.
+    own_calls = sum(1 for line in log.open(encoding='utf-8') if step_of(json.loads(line)['prompt']) == step_of(prompt))
+    sequence = actions.get(step_of(prompt), [])
+    action = sequence[own_calls - 1] if own_calls <= len(sequence) else {{}}
+else:
+    calls = sum(1 for _ in log.open(encoding='utf-8'))
+    action = actions[calls - 1] if calls <= len(actions) else {{}}
+sync = action.get('sync')
+if sync:
+    # Start marker, then wait for a sibling's marker: proves the two sessions overlapped in time.
+    sync_dir = Path(os.environ['STUB_SYNC'])
+    sync_dir.mkdir(parents=True, exist_ok=True)
+    (sync_dir / (sync['mark'] + '.started')).write_text('1', encoding='utf-8')
+    deadline = time.time() + sync.get('timeout', 10)
+    while not (sync_dir / (sync['wait_for'] + '.started')).exists():
+        if time.time() > deadline:
+            sys.stderr.write('sync timeout waiting for ' + sync['wait_for'] + '\\n')
+            sys.exit(97)
+        time.sleep(0.02)
+if 'sleep_before' in action:
+    time.sleep(action['sleep_before'])
 for path, content in action.get('write', {{}}).items():
     target = root / path
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -204,7 +227,9 @@ class RepoHarness:
 
     Queued check results (set_checks) override whatever files the scripted agent writes.
     Check queue entries: findings, raw_stdout, stderr, exit, sleep.
-    Agent actions: write, delete, mkdir, git (list of argument lists), message, stderr, exit, sleep.
+    Agent actions: write, delete, mkdir, git (list of argument lists), message, stderr, exit, sleep,
+    sleep_before, sync ({mark, wait_for, timeout}). Actions are a list (global call order) or a
+    dict of per-step lists (needed when sessions run concurrently).
     """
 
     def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None, default_params=None, files=None):
@@ -283,7 +308,7 @@ class RepoHarness:
         ).stdout
 
     def script(self, actions):
-        self.actions_file.write_text(json.dumps(list(actions)), encoding='utf-8')
+        self.actions_file.write_text(json.dumps(actions if isinstance(actions, dict) else list(actions)), encoding='utf-8')
 
     def set_checks(self, queue):
         self.queue_file.write_text(json.dumps(list(queue)), encoding='utf-8')
@@ -305,6 +330,7 @@ class RepoHarness:
         env = {
             'STUB_LOG': str(self.log),
             'STUB_ACTIONS': str(self.actions_file),
+            'STUB_SYNC': str(self.tmp / 'sync'),
             'PATH': f"{self.bin}:{os.environ.get('PATH', '')}",
         }
         if self.queue_file.is_file():

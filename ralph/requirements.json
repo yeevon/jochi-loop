@@ -7,6 +7,7 @@
     "tests.test_guards",
     "tests.test_workspace",
     "tests.test_isolation",
+    "tests.test_concurrent",
     "tests.test_checks",
     "tests.test_state"
   ]
