@@ -785,9 +785,29 @@ class Runner:
                                 dep_state['retrigger_findings'] = []
                                 dep_state['last_failure'] = None
 
+                        # Transition statuses and next ready step before evaluating repeated-failure stop.
                         state['step_id'] = self.next_ready_step()
+
+                        repeated_fid = None
                         for upstream in upstream_owners:
-                            state['steps'][upstream]['retrigger_failures'][step_id] = failure_id(by_owner[upstream])
+                            up_fid = failure_id(by_owner[upstream])
+                            up_state = state['steps'][upstream]
+                            if up_fid == up_state['retrigger_failures'].get(step_id):
+                                if repeated_fid is None:
+                                    repeated_fid = up_fid
+                            else:
+                                up_state['retrigger_failures'][step_id] = up_fid
+
+                        if self_findings:
+                            self_fid = failure_id(self_findings)
+                            if self_fid == step_state['last_failure']:
+                                if repeated_fid is None:
+                                    repeated_fid = self_fid
+                            else:
+                                step_state['last_failure'] = self_fid
+
+                        if repeated_fid is not None:
+                            state['stop_reason'] = f'repeated {repeated_fid}'
 
         exit_code = check_rc if check_rc else (0 if outcome == 'pass' else 1)
         step_state['attempt_history'].append({
@@ -862,6 +882,7 @@ class Runner:
             if isinstance(prev_stop, str) and prev_stop.startswith('repeated '):
                 for entry in previous['steps'].values():
                     entry['last_failure'] = None
+                    entry['retrigger_failures'] = {}
             previous['steps'] = {sid: previous['steps'][sid] for sid in resolved['order']}
             previous['stop_reason'] = None
             previous['finished'] = False

@@ -14,14 +14,14 @@ Read the rendered prompt for this pass:
 - Active step identifier and resolved workflow parameters
 - Step instructions
 - Declared writable path globs (`writes`), common blocker path (`blocked.json`), and protected path globs (`protected` plus `.ralph/**`)
-- Any findings from the previous attempt
+- Any active findings owned by the active step (from its own check or routed from a downstream review step)
 - The external `check` command for the active step
 
 ## Steps
 
 1. Complete only the active step named in the prompt. Leave outputs belonging to other steps untouched.
 2. Edit only files matching the active step's declared `writes` globs (or repo-root `blocked.json` when blocked). Never modify any `protected` path or `.ralph/**`.
-3. Run the step's `check` command from the repository root and resolve every finding it reports for this step. Never weaken or bypass a check.
+3. Run the step's `check` command from the repository root and resolve every finding owned by the active step. Never weaken or bypass a check. If `check` exits non-zero solely with findings owned by an upstream step, leave them reported and stop so the runner retriggers that upstream step — never suppress upstream findings, edit upstream files, or write `blocked.json` for them.
 4. If required input is missing or a decision requires the project owner, write `blocked.json` at the repository root as a JSON object with non-empty string `owner`, non-empty string `reason`, and a non-empty list of strings `evidence` describing what you verified.
 5. Stop and return a concise final message summarizing what changed and the latest check result.
 
@@ -39,4 +39,4 @@ Edits outside the declared `writes` globs are reverted and fail the pass. Any ed
 
 ## Done
 
-The active step's `check` command exits `0` from the repository root with only declared `writes` modified, or repo-root `blocked.json` records why the step cannot proceed.
+The active step's `check` command exits `0` from the repository root (or exits non-zero solely with valid findings owned by an upstream step to retrigger) with only declared `writes` modified, or repo-root `blocked.json` records why the step cannot proceed.

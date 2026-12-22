@@ -24,6 +24,6 @@ Edits outside the writable paths are reverted and fail the pass. Modifying any p
 
 ## Verification and blockers
 
-Run `{check}` from the repository root and fix every finding it reports for this step.
+Run `{check}` from the repository root and fix every finding owned by `{step_id}`. If `{check}` exits non-zero solely with findings owned by an upstream step, leave them reported and stop so the runner retriggers that upstream step — never suppress upstream findings, edit files belonging to other steps, or write `blocked.json` for upstream findings.
 
-If the step cannot proceed because required input is missing or a decision requires the project owner, write `blocked.json` at the repository root with non-empty string `owner`, non-empty string `reason`, and a non-empty list of strings `evidence` describing what you checked, then stop.
+If `{step_id}` cannot proceed because required input is missing or a decision requires the project owner, write `blocked.json` at the repository root with non-empty string `owner`, non-empty string `reason`, and a non-empty list of strings `evidence` describing what you checked, then stop.
