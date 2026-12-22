@@ -1,6 +1,6 @@
 # STORY-033 · Remove redundant tests and fix brittle hygiene checks
 
-**Proposed** · Phase B · Depends on: [STORY-032](STORY-032.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase B · Depends on: [STORY-032](STORY-032.md) · [Feature 03.1](../FEATURE.md)
 
 Trim tests that duplicate others or test nothing meaningful, and make hygiene checks precise, so the Phase C parity baseline is lean and will not fail on harmless docstrings.
 

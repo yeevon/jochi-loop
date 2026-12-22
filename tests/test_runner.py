@@ -2,8 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -96,23 +94,21 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
             with self.subTest(agent=agent_name):
                 with tempfile.TemporaryDirectory() as tmp:
                     msg1 = f'Finished step 1 via {agent_name}.\n'
-                    msg2 = f'Finished step 2 via {agent_name}.\n'
                     h = RepoHarness(tmp, actions=[
                         {'write': {'out/alpha/one.json': {'ok': True}}, 'message': msg1},
-                        {'write': {'out/alpha/two.json': {'ok': True}}, 'message': msg2},
                     ])
-                    state = h.run(agent=agent_name)
-                    self.assertEqual(state['stop_reason'], 'complete')
+                    state = h.run(agent=agent_name, limit=1)
+                    self.assertEqual(state['stop_reason'], 'limit')
                     self.assertEqual(state['agent'], agent_name)
 
                     calls = h.calls()
-                    self.assertEqual(len(calls), 2)
+                    self.assertEqual(len(calls), 1)
                     for idx, call in enumerate(calls, start=1):
                         self.assertEqual(call['agent'], agent_name)
                         self.assertEqual(Path(call['cwd']).resolve(), h.root.resolve())
                         self.assertEqual(call['prompt_mode'], expected_mode)
                         self.assertIn(f'Step step{idx}', call['prompt'])
-                        self.assertIn(f'out/alpha/{"one" if idx == 1 else "two"}.json', call['prompt'])
+                        self.assertIn('out/alpha/one.json', call['prompt'])
                         if expected_mode in ('arg', 'file'):
                             self.assertEqual(call['stdin'], '')
                         else:
@@ -127,10 +123,6 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
                     self.assertEqual(
                         (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8'),
                         msg1,
-                    )
-                    self.assertEqual(
-                        (h.root / '.ralph/runs/run-001/pass-02.md').read_text(encoding='utf-8'),
-                        msg2,
                     )
 
     def test_stdout_agent_falls_back_to_stderr_when_stdout_empty(self):
@@ -339,7 +331,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 h.run()
             self.assertNotIn('ralph/', h.git('branch', '--show-current'))
 
-    def test_atomic_state_commits_and_progress_alignment(self):
+    def test_per_pass_state_schema_commits_and_progress_lines_with_no_temp_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp, actions=[
                 {'write': {'out/alpha/one.json': {'ok': False, 'error': 'first defect'}}},
@@ -369,6 +361,10 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 
             final = h.state()
             self.assertEqual(final['stop_reason'], 'complete')
+            self.assertEqual(
+                sorted(p.name for p in (h.root / '.ralph').iterdir()),
+                ['progress.md', 'runs', 'state.json'],
+            )
             self.assertEqual(h.git('branch', '--show-current').strip(), 'ralph/run-001')
             subjects = h.subjects()
             self.assertEqual(subjects[0], 'ralph run-001 step2 pass 3 pass')
@@ -384,20 +380,6 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 self.assertIn('base ' + parent[:12], line)
             self.assertIn('check exit 1', lines[0])
             self.assertIn('check exit 0 · failure none', lines[1])
-
-    def test_repeated_failure_stops_immediately(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            h = RepoHarness(
-                tmp,
-                check_queue=[
-                    {'exit': 1, 'findings': [{'owner': 'step1', 'check': 'schema', 'reason': 'bad v1'}]},
-                    {'exit': 1, 'findings': [{'owner': 'step1', 'check': 'schema', 'reason': 'bad v2'}]},
-                ],
-            )
-            state = h.run(limit=10)
-            expected = ralph.failure_id([{'owner': 'step1', 'check': 'schema', 'reason': 'bad v1'}])
-            self.assertEqual(state['stop_reason'], 'repeated ' + expected)
-            self.assertEqual(state['passes'], 2)
 
     def test_resume_restores_params_and_rejects_conflicts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -593,44 +575,6 @@ class DryRunAndCliTests(unittest.TestCase):
             self.assertEqual(h.state()['stop_reason'], 'complete')
             self.assertEqual(h.state()['agent'], 'stdin_stdout')
             self.assertFalse((REPO_ROOT / '.ralph').exists())
-
-    def test_example_workflow_dry_run_standalone_and_in_fresh_repo(self):
-        example_dir = REPO_ROOT / 'examples/two-step'
-        with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = Path(tmp) / 'bin'
-            bin_dir.mkdir()
-            fake_codex = bin_dir / 'codex'
-            fake_codex.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
-            fake_codex.chmod(0o755)
-            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ.get('PATH', '')}")
-
-            dry = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--param', 'item=lantern', '--dry-run'],
-                cwd=example_dir,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(dry.returncode, 0, dry.stderr)
-            self.assertIn('Agent: codex · command: codex exec -C {workdir}', dry.stdout)
-            self.assertIn('Protected: checks/**, prompts/**, workflow.json, .ralph/**, .ralph', dry.stdout)
-            self.assertIn('Step 1: spec', dry.stdout)
-            self.assertIn('Step 2: summary', dry.stdout)
-            self.assertIn('out/lantern/spec.json', dry.stdout)
-            self.assertIn('out/lantern/summary.md', dry.stdout)
-
-            target_repo = Path(tmp) / 'fresh-repo'
-            shutil.copytree(example_dir, target_repo)
-            subprocess.run(['git', '-C', str(target_repo), 'init', '-q'], check=True)
-            copied_dry = subprocess.run(
-                ['bash', str(TOOLS_RALPH), '--param', 'item=lantern', '--dry-run'],
-                cwd=target_repo,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(copied_dry.returncode, 0, copied_dry.stderr)
-            self.assertIn('python3 checks/check_spec.py out/lantern/spec.json lantern', copied_dry.stdout)
 
 
 if __name__ == '__main__':

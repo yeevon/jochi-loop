@@ -1,5 +1,6 @@
 """Unit tests for STORY-001, STORY-002, STORY-003, STORY-005 globs, and STORY-006 prompt rendering."""
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,21 +12,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class HygieneTests(unittest.TestCase):
-    def test_removed_goblin_return_files(self):
-        for rel in ('ralph/iterations.py', 'ralph/stages.json', 'ralph/REVIEW_PROMPT.md'):
-            self.assertFalse((REPO_ROOT / rel).exists(), f'{rel} should be removed')
-
     def test_no_goblin_return_references_in_ralph_package(self):
-        forbidden = ('evaluation', 'story/', 'audit/days', 'stages.json', 'codex_home', 'preflight')
+        forbidden = (r'\bevaluation/', r'\bstory/', r'audit/days', r'stages\.json', r'codex_home', r'\bpreflight\b')
         for path in (REPO_ROOT / 'ralph').iterdir():
             if path.is_file():
                 text = path.read_text(encoding='utf-8')
-                for term in forbidden:
-                    self.assertNotIn(term, text, f'Found {term!r} in {path.name}')
-
-    def test_duplicate_json_keys_rejected(self):
-        with self.assertRaisesRegex(ValueError, 'Duplicate JSON key'):
-            wf.loads_json('{"a": 1, "a": 2}')
+                for pattern in forbidden:
+                    self.assertIsNone(re.search(pattern, text), f'Found {pattern!r} in {path.name}')
 
 
 class WorkflowValidationTests(unittest.TestCase):
@@ -67,6 +60,21 @@ class WorkflowValidationTests(unittest.TestCase):
             self.assertEqual(loaded['ancestors'], {'roster': [], 'details': ['roster']})
             self.assertEqual(loaded['descendants'], {'roster': ['details'], 'details': []})
             self.assertEqual(set(loaded['steps_by_id'].keys()), {'roster', 'details'})
+
+    def test_workflow_rejects_step_level_agent_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'workflow.json').write_text(json.dumps({
+                'steps': [{
+                    'id': 'step1',
+                    'agent': 'codex',
+                    'prompt': 'prompts/step1.md',
+                    'writes': ['out/one.json'],
+                    'check': 'true',
+                }],
+            }), encoding='utf-8')
+            with self.assertRaisesRegex(wf.Stop, "Step 'step1' cannot specify 'agent'"):
+                wf.load_workflow(root)
 
     def test_missing_workflow_raises_stop(self):
         with tempfile.TemporaryDirectory() as tmp:

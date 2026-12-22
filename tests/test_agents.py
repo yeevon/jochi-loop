@@ -206,27 +206,14 @@ class AgentsConfigTests(unittest.TestCase):
             self.assertEqual(rendered_cwd, str(sub_dir.resolve()))
             self.assertTrue(os.access(good_bin, os.X_OK))
 
-    def test_workflow_rejects_step_level_agent_field(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'workflow.json').write_text(json.dumps({
-                'steps': [{
-                    'id': 'step1',
-                    'agent': 'codex',
-                    'prompt': 'prompts/step1.md',
-                    'writes': ['out/one.json'],
-                    'check': 'true',
-                }],
-            }), encoding='utf-8')
-            with self.assertRaisesRegex(wf.Stop, "Step 'step1' cannot specify 'agent'"):
-                wf.load_workflow(root)
-
 
 class SkillAndRunnerNeutralityTests(unittest.TestCase):
     def test_runner_code_never_hardcodes_vendor_names_or_flags(self):
-        runner_text = (REPO_ROOT / 'ralph/runner.py').read_text(encoding='utf-8').lower()
-        for forbidden in ('codex', 'claude', 'gemini', 'workspace-write'):
-            self.assertNotIn(forbidden, runner_text, f'ralph/runner.py must not hardcode {forbidden!r}')
+        for path in sorted((REPO_ROOT / 'ralph').glob('*.py')):
+            text = path.read_text(encoding='utf-8').lower()
+            for forbidden in ('codex', 'claude', 'gemini', 'workspace-write'):
+                with self.subTest(file=path.name, term=forbidden):
+                    self.assertNotIn(forbidden, text, f'ralph/{path.name} must not hardcode {forbidden!r}')
 
     def test_neutral_ralph_loop_skill_location_and_hygiene(self):
         self.assertFalse((REPO_ROOT / '.agents').exists(), '.agents/ directory must not exist')
@@ -251,29 +238,15 @@ class SkillAndRunnerNeutralityTests(unittest.TestCase):
         self.assertTrue(fm_keys['description'])
 
         lowered = raw.lower()
-        forbidden_terms = (
-            'goblin',
-            'day',
-            'stage',
-            'roles',
-            'evaluation/',
-            'audit/',
-            'revision',
-            '.agents',
-            'preflight',
-            'codex',
-            'claude',
-            'gemini',
+        forbidden_patterns = (
+            r'goblin', r'\bdays?\b', r'\bstages?\b', r'\broles?\b', r'\bevaluation/', r'\baudit/',
+            r'\brevision\b', r'\.agents', r'\bpreflight\b', r'\bcodex\b', r'\bclaude\b', r'\bgemini\b',
         )
-        for term in forbidden_terms:
-            self.assertNotIn(term, lowered, f'Forbidden reference {term!r} found in SKILL.md')
+        for pattern in forbidden_patterns:
+            self.assertIsNone(re.search(pattern, lowered), f'Forbidden reference {pattern!r} found in SKILL.md')
 
         for required in ('tools/ralph', 'writes', 'protected', '.ralph/**', 'check', 'blocked.json', 'upstream', 'retrigger'):
             self.assertIn(required, body, f'Expected {required!r} in SKILL.md body')
-
-
-if __name__ == '__main__':
-    unittest.main()
 
 
 class DevSkillHygieneTests(unittest.TestCase):
@@ -291,3 +264,7 @@ class DevSkillHygieneTests(unittest.TestCase):
                 self.assertTrue(fields['description'].strip())
                 for vendor in ('codex', 'claude', 'gemini'):
                     self.assertNotIn(vendor, text.lower())
+
+
+if __name__ == '__main__':
+    unittest.main()

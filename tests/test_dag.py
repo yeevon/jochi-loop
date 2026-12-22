@@ -873,7 +873,13 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 (
                     two_step_dir,
                     'item=lantern',
-                    ['Step 1: spec', '  after: none', 'Step 2: summary', '  after: spec'],
+                    [
+                        'Step 1: spec', '  after: none', 'Step 2: summary', '  after: spec',
+                        'Agent: codex · command: codex exec -C {workdir}',
+                        'Protected: checks/**, prompts/**, workflow.json, .ralph/**, .ralph',
+                        'out/lantern/spec.json', 'out/lantern/summary.md',
+                        'python3 checks/check_spec.py out/lantern/spec.json lantern',
+                    ],
                 ),
                 (
                     diamond_dir,
