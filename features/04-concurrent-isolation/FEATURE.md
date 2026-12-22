@@ -47,4 +47,8 @@ Running multiple agents concurrently in one shared working tree breaks path enfo
 
 ## Bugs
 
-*None yet.*
+| Bug | Severity | Status |
+| --- | --- | --- |
+| [BUG-010 · A valid `blocked.json` behind an earlier `repeated` stop in the same batch is committed but never reported](bugs/BUG-010.md) | Medium | Fixed |
+| [BUG-011 · `--dry-run` skips the tracked-executable check that a concurrent run enforces](bugs/BUG-011.md) | Low | Fixed |
+| [BUG-012 · Orphaned working copies are not pruned when a killed concurrent run is resumed with `--max-workers 1`](bugs/BUG-012.md) | Low | Fixed |

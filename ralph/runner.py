@@ -385,8 +385,10 @@ class Runner:
             )
             if notice:
                 self.out(notice)
-        if first_stop:
-            # Within a batch the first stop reason wins.
+        # Within a batch the first stop reason wins, except that a halt must replace an earlier
+        # `repeated` stop: a halt can leave `blocked.json` or protected-path fallout that a
+        # `repeated` stop would let `--resume` ignore.
+        if first_stop and not (outcome in HALTING_OUTCOMES and first_stop.startswith('repeated ')):
             state['stop_reason'] = first_stop
 
         exit_code = check_rc if check_rc else (0 if outcome == 'pass' else 1)
@@ -447,8 +449,8 @@ class Runner:
         """Prepare a fresh run on a new branch, or load and validate a resumed one."""
         if workspace.changed_paths(self.root):
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
-        if self.max_workers > 1:
-            workspace.prune_copies(self.root)
+        # At any --max-workers: a killed concurrent run may be resumed single-tree.
+        workspace.prune_copies(self.root)
         previous = state_store.load_state(self.root)
         if self.resume:
             wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
@@ -520,6 +522,7 @@ class Runner:
         self.agent_name = agent_name
         self.agent_entry = agent_entry
         self._check_concurrency(resolved)
+        self._require_tracked_agent_executable(agent_name, agent_entry)
         cmd_template = self._format_command_template(agent_entry)
         lines = [
             f'Run {run_id} · branch {branch} · workflow {wf_ref}',

@@ -159,18 +159,25 @@ class CopyCleanupTests(IsolationCase):
                         h.runner(max_workers=2).run()
                 self.assert_no_copies(h)
 
-    def test_start_prunes_orphaned_copies_only_when_isolating(self):
+    def test_start_prunes_orphans_at_any_max_workers_without_changing_the_run(self):
+        # BUG-012: an orphan from a killed concurrent run is pruned by `--resume --max-workers 1`.
+        results = []
+        for name, with_orphan in (('control', False), ('orphaned', True)):
+            h = self.harness(name, actions=GOOD)
+            self.assertEqual(h.run(limit=1)['stop_reason'], 'limit')
+            orphan = workspace.create_copy(h.root, h.base_sha, 'run-001', 'crashed') if with_orphan else None
+            state = h.run(resume=True, max_workers=1, limit=5)
+            if orphan:
+                self.assertFalse(orphan.exists())
+                self.assert_no_copies(h)
+            results.append((state['steps'], [s.split(' ', 2)[2] for s in h.subjects()[:2]]))
+        self.assertEqual(results[0], results[1])
+
+    def test_start_prunes_orphans_when_isolating(self):
         h = self.harness(actions=GOOD)
         orphan = workspace.create_copy(h.root, h.base_sha, 'run-000', 'crashed')
-        with patch.dict(os.environ, h.env()):
-            self.assertEqual(h.runner(max_workers=1).run()['stop_reason'], 'complete')
-            self.assertTrue(orphan.exists())
-        self.assertTrue(orphan.exists())
-        h2 = self.harness('h2', actions=GOOD)
-        orphan2 = workspace.create_copy(h2.root, h2.base_sha, 'run-000', 'crashed')
-        h2.run(max_workers=2)
-        self.assertFalse(orphan2.exists())
-        workspace.remove_copy(h.root, orphan)
+        h.run(max_workers=2)
+        self.assertFalse(orphan.exists())
 
 
 class IsolatedResumeAndExecutableTests(IsolationCase):
@@ -218,6 +225,23 @@ class IsolatedResumeAndExecutableTests(IsolationCase):
         h.git('add', '-A')
         h.git('commit', '-q', '-m', 'add far agent')
         h.runner(max_workers=2).start()
+
+    def test_dry_run_applies_the_tracked_executable_check_fresh_and_on_resume(self):
+        # BUG-011: `--dry-run` must refuse what the real run would refuse.
+        h = self.harness()
+        self.agents_with_workdir_executable(h, tracked=False)
+        for options in ({'max_workers': 2},):
+            with self.assertRaisesRegex(ralph.Stop, 'executable bin/agent is not tracked at HEAD'):
+                h.runner(**options).dry_run()
+        self.assertIn('Max workers: 1', h.runner(max_workers=1).dry_run())
+        self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+        self.assertFalse((h.root / '.ralph').exists())
+        self.assertEqual(h.git('status', '--porcelain'), '')
+
+        self.assertEqual(h.run(max_workers=1, limit=1)['stop_reason'], 'limit')
+        with self.assertRaisesRegex(ralph.Stop, 'executable bin/agent is not tracked at HEAD'):
+            h.runner(resume=True, max_workers=2).dry_run()
+        self.assertIn('Max workers: 1', h.runner(resume=True, max_workers=1).dry_run())
 
     def test_tracked_agent_executable_under_workdir_is_accepted(self):
         h = self.harness()

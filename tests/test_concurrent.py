@@ -1,5 +1,6 @@
 """Concurrent batch tests (Feature 04): overlap, attribution, in-order application, and limits."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -147,6 +148,56 @@ class ConcurrentDispatchTests(ConcurrentCase):
         self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([fa]))
         self.assertEqual([o for _, o in self.outcomes(state, 'step_b')], [ralph.failure_id([fb])] * 2)
         self.assertEqual(state['passes'], 5)
+
+    def repeated_then_halting_sibling(self, halting_action):
+        """Batch 1: both fail. Batch 2: step_a repeats its failure while step_b does `halting_action`."""
+        fa, fb = finding('step_a', 'fa'), finding('step_b', 'fb')
+        h = self.harness(
+            actions={
+                'roster': [ROSTER], 'step_a': [part('a')] * 2,
+                'step_b': [{'write': {'out/lantern/part_b.json': {'ok': True, 'v': 1}}}, halting_action],
+            },
+            check_queue=[
+                {'exit': 0},
+                {'exit': 1, 'findings': [fa]}, {'exit': 1, 'findings': [fb]},
+                {'exit': 1, 'findings': [fa]},
+            ],
+        )
+        return h, h.run(max_workers=2, limit=10)
+
+    def test_a_blocker_behind_an_earlier_repeated_stop_still_stops_blocked(self):
+        # BUG-010
+        blocker = {'write': {'blocked.json': {'owner': 'step_b', 'reason': 'r', 'evidence': ['e']}}}
+        h, state = self.repeated_then_halting_sibling(blocker)
+        self.assertEqual(state['stop_reason'], 'blocked')
+        self.assertEqual(self.outcomes(state, 'step_a')[-1], (4, ralph.failure_id([finding('step_a', 'fa')])))
+        self.assertEqual(self.outcomes(state, 'step_b')[-1], (5, 'blocked'))
+        self.assertIn('step_b pass 5 blocked', h.subjects()[0])
+        self.assertEqual(json.loads(h.git('show', 'HEAD:blocked.json'))['owner'], 'step_b')
+        with patch.dict(os.environ, h.env()):
+            with self.assertRaisesRegex(ralph.Stop, 'stopped on blocked.json'):
+                h.runner(resume=True, max_workers=2).start()
+        self.assert_no_copies(h)
+
+    def test_a_protected_edit_behind_an_earlier_repeated_stop_still_halts(self):
+        # BUG-010
+        edit = {'write': {'checks/verify.py': 'pass\n', 'out/lantern/part_b.json': {'ok': True, 'v': 2}}}
+        h, state = self.repeated_then_halting_sibling(edit)
+        self.assertEqual(state['stop_reason'], 'checks modified')
+        self.assertEqual(self.outcomes(state, 'step_b')[-1], (5, 'checks-modified'))
+        self.assertEqual(
+            json.loads((h.root / 'out/lantern/part_b.json').read_text(encoding='utf-8')), {'ok': True, 'v': 1}
+        )
+        self.assertEqual(h.git('show', 'HEAD:checks/verify.py'), h.git('show', f'{h.base_sha}:checks/verify.py'))
+        self.assertEqual(h.git('status', '--porcelain'), '')
+
+    def test_the_first_halt_still_wins_over_a_later_halt(self):
+        edit = {'write': {'checks/verify.py': 'pass\n'}}
+        blocker = {'write': {'blocked.json': {'owner': 'step_b', 'reason': 'r', 'evidence': ['e']}}}
+        h = self.harness(actions={'roster': [ROSTER], 'step_a': [edit], 'step_b': [blocker]})
+        state = h.run(max_workers=2, limit=10)
+        self.assertEqual(state['stop_reason'], 'checks modified')
+        self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'discarded')])
 
     def test_repeated_stop_still_applies_a_clean_sibling(self):
         fa = finding('step_a', 'fa')
