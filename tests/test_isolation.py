@@ -39,8 +39,12 @@ class IsolationCase(unittest.TestCase):
         root.mkdir()
         return RepoHarness(root, workflow=linear_workflow(), **options)
 
+    def copy_dirs(self):
+        # Only `ralph-*` working copies count: a killed runner also leaves its own prompt temp dirs.
+        return sorted(p.name for p in self.copy_dir.iterdir() if p.name.startswith('ralph-'))
+
     def assert_no_copies(self, h):
-        self.assertEqual(list(self.copy_dir.iterdir()), [])
+        self.assertEqual(self.copy_dirs(), [])
         listed = h.git('worktree', 'list', '--porcelain')
         self.assertEqual([l for l in listed.splitlines() if l.startswith('worktree ')], [f'worktree {h.root}'])
 

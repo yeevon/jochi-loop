@@ -1,6 +1,6 @@
 # STORY-050 · Resume after partial batch failure, timeouts, and crashes during a batch
 
-**Proposed** · Depends on: [STORY-049](STORY-049.md) · [Feature 04](../FEATURE.md)
+**Implemented** · Depends on: [STORY-049](STORY-049.md) · [Feature 04](../FEATURE.md)
 
 Prove that a run stopped in the middle of a concurrent batch resumes without redoing passed steps or leaking working copies.
 
