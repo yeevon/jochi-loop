@@ -186,6 +186,8 @@ class Harness:
         self.git('config', 'user.email', 'test@example.invalid')
         self.git('add', '-A')
         self.git('commit', '-q', '-m', 'initial')
+        self.base_sha = self.git('rev-parse', 'HEAD').strip()
+        self.run_bases = {}
 
         self.script(actions)
         if check_queue is not None:
@@ -226,25 +228,39 @@ class Harness:
         options.setdefault('out', lambda _: None)
         return ralph.Runner(self.root, **options)
 
-    def run(self, **options):
-        resume = bool(options.get('resume'))
-        prev_passes = self.state()['passes'] if (resume and (self.root / '.ralph/state.json').is_file()) else 0
-        pre_head = self.git('rev-parse', 'HEAD').strip() if resume else None
-        base_head = self.git('rev-parse', 'HEAD').strip()
-        with patch.dict(os.environ, self.env()):
-            state = self.runner(**options).run()
-        branch_base = pre_head if resume else base_head
-        delta_passes = state['passes'] - prev_passes
+    def assert_runner_commits(self, state=None, *, base=None, manual_subjects=()):
+        st = state or self.state()
+        ref_base = base or self.run_bases.get(st['run_id'], self.base_sha)
         subjects = [
-            line for line in self.git('log', '--format=%s', f"{branch_base}..{state['branch']}").splitlines()
+            line for line in self.git('log', '--format=%s', f"{ref_base}..{st['branch']}").splitlines()
             if line
         ]
-        assert len(subjects) == delta_passes, (
-            f"Expected {delta_passes} runner commit(s) on {state['branch']}, got {len(subjects)}: {subjects}"
-        )
-        prefix = f"ralph {state['run_id']} "
-        for subj in subjects:
-            assert subj.startswith(prefix), f'Non-runner commit detected on {state["branch"]}: {subj!r}'
+        remaining = list(subjects)
+        for allowed in manual_subjects:
+            if allowed not in remaining:
+                raise AssertionError(
+                    f"Expected manual commit {allowed!r} on {st['branch']}, got {subjects}"
+                )
+            remaining.remove(allowed)
+        if len(remaining) != st['passes']:
+            raise AssertionError(
+                f"Expected {st['passes']} runner commit(s) on {st['branch']} from {ref_base[:12]}, "
+                f'got {len(remaining)}: {subjects}'
+            )
+        prefix = f"ralph {st['run_id']} "
+        for subj in remaining:
+            if not subj.startswith(prefix):
+                raise AssertionError(f"Non-runner commit detected on {st['branch']}: {subj!r}")
+        return subjects
+
+    def run(self, *, manual_subjects=(), **options):
+        resume = bool(options.get('resume'))
+        pre_start_head = None if resume else self.git('rev-parse', 'HEAD').strip()
+        with patch.dict(os.environ, self.env()):
+            state = self.runner(**options).run()
+        if not resume:
+            self.run_bases[state['run_id']] = pre_start_head
+        self.assert_runner_commits(state, manual_subjects=manual_subjects)
         return state
 
     def dry_run(self, **options):
@@ -701,6 +717,10 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertEqual(first['passes'], 1)
             self.assertEqual(first['agent'], 'stdin_file')
 
+            # Switch away from ralph/run-001 before --resume to verify branch-switch commit auditing (BUG-009).
+            h.git('switch', '-q', '-c', 'scratch-inspect')
+            h.git('commit', '-q', '--allow-empty', '-m', 'scratch inspection commit')
+
             resumed = h.run(resume=True, agent='arg_stdout', limit=3)
             self.assertEqual(resumed['stop_reason'], 'complete')
             self.assertTrue(resumed['finished'])
@@ -773,7 +793,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             h.git('rm', '-q', 'blocked.json')
             h.git('commit', '-q', '-m', 'resolve blocker')
 
-            resumed = h.run(resume=True, agent='stdin_stdout', limit=5)
+            resumed = h.run(resume=True, agent='stdin_stdout', limit=5, manual_subjects=('resolve blocker',))
             self.assertEqual(resumed['stop_reason'], 'complete')
             self.assertEqual(resumed['run_id'], 'run-001')
             self.assertEqual(resumed['passes'], 3)

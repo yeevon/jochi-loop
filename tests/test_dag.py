@@ -649,6 +649,54 @@ class CrossStepRetriggerTests(unittest.TestCase):
                         f"ralph {state['run_id']} {failing_step} pass {expected_passes} check-contract",
                     )
 
+    def test_resume_after_check_contract_halt_completes_once_check_is_fixed(self):
+        # BUG-009: Resume after stop_reason == 'check contract' resumes halted step and completes cleanly.
+        valid_retrigger = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Set peer_tag to sync-ok'}
+        with tempfile.TemporaryDirectory() as tmp:
+            h = DagHarness(
+                tmp,
+                actions=[
+                    {'write': {'out/lantern/roster.json': {'ok': True}}},
+                    {'write': {'out/lantern/part_a.json': {'ok': True}}},
+                    {'write': {'out/lantern/part_b.json': {'ok': True}}},
+                    {'write': {'out/lantern/review.json': {'ok': False}}},
+                    {'write': {'out/lantern/review.json': {'ok': False}}},
+                    {'write': {'out/lantern/part_a.json': {'ok': True, 'peer_tag': 'sync-ok'}}},
+                    {'write': {'out/lantern/review.json': {'ok': True}}},
+                ],
+                check_queue=[
+                    {'exit': 0},  # pass 1: roster
+                    {'exit': 0},  # pass 2: step_a
+                    {'exit': 0},  # pass 3: step_b
+                    # pass 4: broken check emits unknown owner 'ghost' -> halts with 'check contract'
+                    {'exit': 1, 'findings': [{'owner': 'ghost', 'check': 'bad', 'reason': 'typo in owner'}]},
+                ],
+            )
+            halted = h.run(self, agent='stdin_file', limit=10)
+            self.assertEqual(halted['stop_reason'], 'check contract')
+            self.assertTrue(halted['finished'])
+            self.assertEqual(halted['passes'], 4)
+            self.assertEqual(halted['step_id'], 'reviewer')
+
+            # Simulate human fixing the check script (queue now emits valid step_a finding, then passes).
+            h.set_checks([
+                {'exit': 1, 'findings': [valid_retrigger]},  # pass 5: resumed reviewer retriggers step_a
+                {'exit': 0},  # pass 6: step_a fixes peer_tag
+                {'exit': 0},  # pass 7: reviewer approves
+            ])
+            resumed = h.run(self, resume=True, agent='arg_stdout', limit=10)
+            self.assertEqual(resumed['stop_reason'], 'complete')
+            self.assertTrue(resumed['finished'])
+            self.assertEqual(resumed['passes'], 7)
+            self.assertIsNone(resumed['step_id'])
+            self.assertEqual(
+                h.called_steps(),
+                ['roster', 'step_a', 'step_b', 'reviewer', 'reviewer', 'step_a', 'reviewer'],
+            )
+            self.assertEqual(len(resumed['steps']['roster']['attempt_history']), 1)
+            self.assertEqual(len(resumed['steps']['step_b']['attempt_history']), 1)
+            self.assertEqual(resumed['steps']['reviewer']['findings'], [])
+
     def test_tainted_pass_never_retriggers_upstream_while_clean_mixed_findings_preserve_both(self):
         up_finding = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Upstream mismatch'}
         self_finding = {'owner': 'reviewer', 'check': 'format', 'reason': 'Missing summary note'}

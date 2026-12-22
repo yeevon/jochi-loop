@@ -56,3 +56,4 @@ In the redesigned story extractor, specialists depend on `roster` and a `reviewe
 | --- | --- | --- |
 | [BUG-007 · Resetting downstream dependents does not clear `retrigger_failures` in multi-tier DAGs](bugs/BUG-007.md) | Medium | Fixed |
 | [BUG-008 · `examples/diamond/checks/check_part.py` crashes on malformed or non-object `roster.json`](bugs/BUG-008.md) | Low | Fixed |
+| [BUG-009 · `Harness.run()` commit audit in `test_runner.py` is fragile on branch switches and `check contract` resume is untested](bugs/BUG-009.md) | Low | Fixed |
