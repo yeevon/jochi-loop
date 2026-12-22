@@ -1,6 +1,6 @@
 # Feature 04 · Concurrent execution with isolated working copies
 
-**Proposed** · Depends on: [Feature 03](../03-dag-retrigger/FEATURE.md) · [Feature index](../README.md)
+**Proposed** · Depends on: [Feature 03.1](../03.1-refactor-cleanup/FEATURE.md) · [Feature index](../README.md)
 
 As a project owner, I want independent workflow steps whose dependencies have passed to run concurrently in isolated working copies so stray edits are attributable and never pollute the main working tree.
 
@@ -31,8 +31,8 @@ Running multiple agents concurrently in one shared working tree breaks path enfo
 
 ## Exit criteria
 
-- Stub tests verify parallel execution of ready steps, accurate stray-edit attribution to the offending step while a clean sibling passes, protected-file halt without tainting the main tree, worktree cleanup on crash/timeout, and resume after partial batch failure.
-- Proven on a real run with two independent steps executing concurrently in separate working copies, passing checks, and committing cleanly into the main tree.
+- Stub tests verify parallel execution of ready steps, accurate stray-edit attribution to the offending step while a clean sibling passes, protected-file halt without tainting the main tree, worktree cleanup on crash/timeout, and resume after partial batch failure, and assert every run-branch commit matches `ralph <run_id> ...`.
+- Proven on a real run with two independent steps executing concurrently in separate working copies, passing checks, and committing cleanly into the main tree, with manual git-log audit confirming every commit on `ralph/<run_id>` starts with `ralph <run_id> `.
 
 ## Stories
 
