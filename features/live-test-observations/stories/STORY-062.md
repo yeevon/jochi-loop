@@ -1,6 +1,6 @@
 # STORY-062 · The pass limit is per step; the loop is the highest step count
 
-**Implemented** · Origin: [F-10](../F-10.md) · Decision: [D-08](../../../LESSONS.md#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count)
+**Implemented** (6eb6851) · Origin: [F-10](../F-10.md) · Decision: [D-08](../../../LESSONS.md#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count)
 
 Review steps no longer use up the limit twice as fast. jochi still does not know which steps are reviews.
 

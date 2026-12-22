@@ -137,7 +137,7 @@ Retest (2026-12-22): the runner's check and agent sessions are bounded and kille
 
 ### F-17 gap · `--run-check` has no timeout of its own
 
-**Status:** Fixed in [STORY-061](features/live-test-observations/stories/STORY-061.md)
+**Status:** Fixed in 2aef6da ([STORY-061](features/live-test-observations/stories/STORY-061.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -149,7 +149,7 @@ Retest (2026-12-22): the runner's check and agent sessions are bounded and kille
 
 ### F-10 · Review sessions use up the pass limit
 
-**Status:** Fixed in [STORY-062](features/live-test-observations/stories/STORY-062.md)
+**Status:** Fixed in 6eb6851 ([STORY-062](features/live-test-observations/stories/STORY-062.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

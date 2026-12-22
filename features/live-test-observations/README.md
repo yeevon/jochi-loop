@@ -34,14 +34,14 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-07](F-07.md) | No run-start hook for preparing the working tree | Confirmed | | |
 | [F-08](F-08.md) | No step type that runs a command without an agent | Open | | F-04 |
 | [F-09](F-09.md) | Repeat detection only compares consecutive failures | Confirmed | | F-10, [WATCH-004](../backlog/WATCH-004.md) |
-| [F-10](F-10.md) | Review sessions use up the pass limit | Fixed (STORY-062) | [D-08](../../LESSONS.md#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count) accepted | [STORY-062](stories/STORY-062.md), F-09 |
+| [F-10](F-10.md) | Review sessions use up the pass limit | Fixed (6eb6851) | [D-08](../../LESSONS.md#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count) accepted | [STORY-062](stories/STORY-062.md), F-09 |
 | [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | | F-01 |
 | [F-12](F-12.md) | A typo of a step id becomes a label instead of halting | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01 |
 | [F-13](F-13.md) | Finding labels are not sanitized | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01 |
 | [F-14](F-14.md) | JOCHI_STEP and JOCHI_ANCESTORS exist only in the runner's check run | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01, F-04 |
 | [F-15](F-15.md) | Restoring after a check deletes tracked files with non-ASCII names | Fixed (a10da59) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04 |
 | [F-16](F-16.md) | A check killed mid-run leaves its writes behind | Fixed (9e9b099) | [D-06](../../LESSONS.md#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) accepted | [STORY-060](stories/STORY-060.md), F-04 |
-| [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (STORY-061) | [D-07](../../LESSONS.md#d-07--checks-have-their-own-timeout) accepted (D-06 for the first part) | [STORY-061](stories/STORY-061.md), [STORY-060](stories/STORY-060.md), F-04 |
+| [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (2aef6da) | [D-07](../../LESSONS.md#d-07--checks-have-their-own-timeout) accepted (D-06 for the first part) | [STORY-061](stories/STORY-061.md), [STORY-060](stories/STORY-060.md), F-04 |
 
 ## Setup effort (from the trial)
 

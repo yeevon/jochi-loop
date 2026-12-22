@@ -1,6 +1,6 @@
 # STORY-061 · Checks have their own timeout, also through `--run-check`
 
-**Implemented** · Origin: [F-17](../F-17.md) (gap found retesting 9e9b099) · Decision: [D-07](../../../LESSONS.md#d-07--checks-have-their-own-timeout)
+**Implemented** (2aef6da) · Origin: [F-17](../F-17.md) (gap found retesting 9e9b099) · Decision: [D-07](../../../LESSONS.md#d-07--checks-have-their-own-timeout)
 
 A check that hangs while the agent runs it no longer holds the pass until the agent session times out.
 
