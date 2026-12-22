@@ -133,6 +133,20 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 Remaining risk: `kill`, SIGTERM or SIGKILL sent to the runner can still leave uncommitted files; this is documented as unsupported, with the cleanup steps.
 
+Retest (2026-12-22): the runner's check and agent sessions are bounded and killed whole, but `--run-check` itself still had no timeout, so a hung check could hold a pass for up to the session timeout (an hour by default). The rejection of a separate `--run-check` timeout above is superseded by D-07; see the next entry.
+
+### F-17 gap · `--run-check` has no timeout of its own
+
+**Status:** Fixed in [STORY-061](features/live-test-observations/stories/STORY-061.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| A separate `--check-timeout` (default 600) for every check run, passed to the agent session; `--timeout` bounds only sessions (D-07) | Chosen | The only option that stops a hung check from holding the pass; the user picks the value. |
+| `--run-check` uses the same `--timeout` | Rejected | With the default of 3600 a hung check still holds the agent for an hour. |
+| Put the inner check in the agent's process group and kill only its shell on timeout | Rejected | The check's children keep running inside the session until it ends. |
+
+`--run-check` gives the check its own process group so it can kill it on timeout. That group would escape the runner's kill of the agent's group, so `--run-check` records it in a folder the runner names (`JOCHI_GROUPS`), and the runner kills every recorded group when the session ends.
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -145,6 +159,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · Checks may write; only the runner's check run counts | F-04 | Accepted |
 | [D-05](#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) · Owner names are trimmed, exact, and have no inner whitespace | F-12, F-13, F-14 | Accepted |
 | [D-06](#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) · jochi owns stopping: Ctrl-C, a closed terminal, or `--stop` | F-16, F-17 | Accepted |
+| [D-07](#d-07--checks-have-their-own-timeout) · Checks have their own timeout | F-17 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -241,4 +256,19 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 - Timeouts keep their behavior apart from the group kill.
 - `--run-check` needs no signal handling and no timeout of its own.
 - Process groups need a POSIX system, which jochi already assumes.
+
+### D-07 · Checks have their own timeout
+
+**Status:** Accepted · **Issues:** [F-17](features/live-test-observations/F-17.md) · Supersedes the timeout part of D-06 ("`--run-check` needs no ... timeout of its own")
+
+**Context:** After D-06, a hung check that the agent ran through `--run-check` was still bounded only by the agent session timeout, an hour by default, and the agent could not tell a slow check from a stuck one. `--timeout` bounded both sessions and the runner's check run.
+
+**Decision:**
+- `--check-timeout SECONDS` (default 600) bounds every check run, the runner's and the agent's; `--timeout` bounds only agent sessions. Users choose both values.
+- The runner passes the check timeout to the agent session (`JOCHI_CHECK_TIMEOUT`); `--run-check` enforces it, kills the check's whole group, restores its writes, and reports the same `timeout` finding as the runner.
+- Check groups started by `--run-check` are recorded for the session (`JOCHI_GROUPS`) and killed when the session ends.
+
+**Consequences:**
+- A check that runs longer than 10 minutes now times out unless `--check-timeout` is raised.
+- `--run-check` run by hand outside a session uses `--check-timeout` or the default.
 

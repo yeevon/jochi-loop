@@ -63,6 +63,22 @@ class GitAndChangedPathsTests(unittest.TestCase):
             self.assertEqual(workspace.changed_paths(root), ['copy.txt', 'notes.txt'])
 
 
+class RunWithoutTraceGroupTests(unittest.TestCase):
+    # F-17: the check's process group is recorded for the runner while it runs, then removed.
+    def test_the_check_group_is_recorded_while_it_runs_and_removed_after(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = init_repo(tmp)
+            groups = Path(outside) / 'groups'
+            groups.mkdir()
+            listing = Path(outside) / 'listing.txt'
+            code = workspace.run_without_trace(root, f'ls {groups} > {listing}', timeout=30, groups=groups)
+            self.assertEqual(code, 0)
+            names = listing.read_text(encoding='utf-8').split()
+            self.assertEqual(len(names), 1)
+            self.assertTrue(names[0].isdigit())
+            self.assertEqual(list(groups.iterdir()), [])
+
+
 class RevertPathsTests(unittest.TestCase):
     def test_tracked_modified_and_deleted_files_are_restored(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,7 +184,7 @@ class RunWithoutTraceTests(unittest.TestCase):
 
             script = root.parent / 'check.py'
             script.write_text(self.CHECK, encoding='utf-8')
-            self.assertEqual(workspace.run_without_trace(root / 'sub', f'{sys.executable} {script}'), 3)
+            self.assertEqual(workspace.run_without_trace(root / 'sub', f'{sys.executable} {script}', timeout=30), 3)
             self.assertEqual(workspace.changed_paths(root), before)
             self.assertFalse((root / 'dropped.txt').exists())
             self.assertEqual((nested / 'lib.txt').read_text(encoding='utf-8'), 'agent\n')
@@ -188,7 +204,7 @@ class RunWithoutTraceTests(unittest.TestCase):
             os.chmod(root / 'tool.sh', 0o750)
             os.symlink('notes.txt', root / 'link')
             command = "rm link && ln -s tool.sh link && chmod 600 tool.sh && echo check > tool.sh"
-            self.assertEqual(workspace.run_without_trace(root, command), 0)
+            self.assertEqual(workspace.run_without_trace(root, command, timeout=30), 0)
             self.assertEqual((root / 'tool.sh').read_text(encoding='utf-8'), 'agent\n')
             self.assertEqual(os.stat(root / 'tool.sh').st_mode & 0o777, 0o750)
             self.assertEqual(os.readlink(root / 'link'), 'notes.txt')
@@ -196,7 +212,7 @@ class RunWithoutTraceTests(unittest.TestCase):
     def test_outside_a_repository_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(workspace.Stop, r'^git failed: rev-parse --show-toplevel'):
-                workspace.run_without_trace(tmp, 'true')
+                workspace.run_without_trace(tmp, 'true', timeout=30)
 
 
 class NextRunIdAndCommitTests(unittest.TestCase):

@@ -210,7 +210,8 @@ class CheckOutputContractTests(unittest.TestCase):
 
     def test_check_timeout_records_one_timeout_finding(self):
         out = []
-        state, _ = self.run_with_check({'exit': 0, 'sleep': 3}, timeout=1, out=out.append)
+        # The runner's check run is bounded by the check timeout, not the agent session timeout.
+        state, _ = self.run_with_check({'exit': 0, 'sleep': 3}, check_timeout=1, timeout=30, out=out.append)
         self.assertEqual(state['steps']['step1']['findings'], [{
             'owner': 'step1',
             'check': 'timeout',

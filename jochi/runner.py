@@ -12,6 +12,8 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path
 import shlex
 import signal
@@ -45,6 +47,7 @@ RUNNER_PROTECTED = ('.jochi/**', '.jochi')
 COMMON_WRITES = ('blocked.json',)
 HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-modified')
 DEFAULT_LIMIT = 20
+DEFAULT_CHECK_TIMEOUT = 600
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 CLI = Path(__file__).resolve().parents[1] / 'tools' / 'jochi-loop'
 
@@ -53,7 +56,8 @@ class Runner:
     """One run: validate configuration, then execute passes until a stop reason is reached."""
 
     def __init__(self, root, *, workflow=None, params=None, agent=None, agents=None,
-                 limit=None, resume=False, timeout=3600, max_workers=1, out=print):
+                 limit=None, resume=False, timeout=3600, check_timeout=DEFAULT_CHECK_TIMEOUT, max_workers=1,
+                 out=print):
         self.root = Path(root).resolve()
         self.workflow_arg = workflow
         self.params_arg = params
@@ -67,6 +71,7 @@ class Runner:
         self.max_workers = max_workers
         self.resume = resume
         self.timeout = timeout
+        self.check_timeout = check_timeout
         self.out = out
         self.workflow_ref = None
         self.workflow = None
@@ -230,6 +235,13 @@ class Runner:
             uses_prompt_arg = bool(cmd_placeholders & {'prompt', 'prompt_file'})
             uses_message_file = 'message_file' in cmd_placeholders
             run_kwargs = {'stdin': subprocess.DEVNULL} if uses_prompt_arg else {'input': text}
+            groups = tmp_path / 'groups'
+            groups.mkdir()
+            env = dict(
+                checks.step_env(step_id, self.workflow['ancestors'][step_id]),
+                JOCHI_CHECK_TIMEOUT=str(self.check_timeout),
+                JOCHI_GROUPS=str(groups),
+            )
             try:
                 result = processes.run_group(
                     command,
@@ -237,7 +249,7 @@ class Runner:
                     cwd=cwd,
                     timeout=self.timeout,
                     should_stop=self.stop_requested,
-                    env=checks.step_env(step_id, self.workflow['ancestors'][step_id]),
+                    env=env,
                 )
             except FileNotFoundError as exc:
                 if not Path(cwd).is_dir():
@@ -250,6 +262,9 @@ class Runner:
                     return (message_path.read_text(encoding='utf-8') if message_path.is_file() else ''), True
                 out = exc.stdout
                 return (out if (out and out.strip()) else ''), True
+            finally:
+                # Checks the agent ran through --run-check have groups of their own; end them with the session.
+                processes.kill_recorded_groups(groups)
 
             if uses_message_file:
                 if message_path.is_file():
@@ -431,7 +446,7 @@ class Runner:
         else:
             step = self.workflow['steps_by_id'][step_id]
             check_rc, check_findings = checks.run_check(
-                self.root, step, timeout=self.timeout,
+                self.root, step, timeout=self.check_timeout,
                 step_ids=self.workflow['steps_by_id'], ancestors=self.workflow['ancestors'][step_id],
                 should_stop=self.stop_requested,
             )
@@ -671,6 +686,16 @@ class Runner:
         return '\n'.join(lines)
 
 
+def check_timeout_from_env():
+    """The check timeout the runner gave this agent session, or the default when run by hand."""
+    raw = os.environ.get('JOCHI_CHECK_TIMEOUT')
+    if raw is None:
+        return DEFAULT_CHECK_TIMEOUT
+    if not raw.isdigit() or int(raw) < 1:
+        raise Stop(f'JOCHI_CHECK_TIMEOUT must be a whole number of seconds, got {raw!r}')
+    return int(raw)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='jochi-loop', description=__doc__)
     parser.add_argument('--workflow', help='Path to workflow.json (default: workflow.json)')
@@ -685,7 +710,9 @@ def main(argv=None):
     parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
     parser.add_argument('--max-workers', type=int, default=1,
                         help='Maximum steps run concurrently in isolated working copies (default: 1)')
-    parser.add_argument('--timeout', type=int, default=3600, help='Per-pass and check timeout in seconds')
+    parser.add_argument('--timeout', type=int, default=3600, help='Timeout for each agent session in seconds')
+    parser.add_argument('--check-timeout', type=int, metavar='SECONDS',
+                        help=f'Timeout for each check run, by the runner or through --run-check (default {DEFAULT_CHECK_TIMEOUT})')
     parser.add_argument('--run-check', metavar='COMMAND',
                         help="Run a step's check command for an agent and undo the files it writes")
     parser.add_argument('--stop', action='store_true',
@@ -702,7 +729,20 @@ def main(argv=None):
         return 0
     if args.run_check is not None:
         try:
-            return workspace.run_without_trace(Path.cwd(), args.run_check)
+            timeout = args.check_timeout or check_timeout_from_env()
+            return workspace.run_without_trace(
+                Path.cwd(), args.run_check, timeout=timeout, groups=os.environ.get('JOCHI_GROUPS'),
+            )
+        except subprocess.TimeoutExpired:
+            # Report it the way the runner's own check run does, so the agent sees the same finding.
+            owner = os.environ.get('JOCHI_STEP')
+            print(json.dumps([{
+                **({'owner': owner} if owner else {}),
+                'check': 'timeout',
+                'reason': f'Check command timed out after {timeout}s: {args.run_check}',
+            }]))
+            print(f'jochi-loop: check timed out after {timeout}s; its writes were undone', file=sys.stderr)
+            return 1
         except Stop as exc:
             print('jochi-loop stopped: ' + str(exc), file=sys.stderr)
             return 1
@@ -716,6 +756,7 @@ def main(argv=None):
             limit=args.limit,
             resume=args.resume,
             timeout=args.timeout,
+            check_timeout=args.check_timeout or DEFAULT_CHECK_TIMEOUT,
             max_workers=args.max_workers,
         )
         if args.dry_run:

@@ -1,4 +1,5 @@
 """STORY-060 (F-16, F-17): stopping a run with Ctrl-C, a terminal hangup, or `--stop`, and process-group kills."""
+import json
 import os
 from pathlib import Path
 import shlex
@@ -261,6 +262,87 @@ class ProcessGroupTests(StopCase):
                 processes.run_group('setsid sleep 3 & sleep 30', shell=True, timeout=0.5, should_stop=lambda: False)
             self.assertLess(time.monotonic() - started, 2.5)
         self.assertEqual(caught.exception.output, '')
+
+
+class CheckTimeoutTests(StopCase):
+    # F-17 gap: --run-check is bounded by the check timeout, like the runner's own check run.
+    def run_check_cli(self, h, command, *args, env=None):
+        return subprocess.run(
+            ['bash', str(TOOLS_JOCHI_LOOP), '--run-check', command, *args],
+            cwd=h.root, env=dict(os.environ, **(env or {})), capture_output=True, text=True, timeout=HANG,
+        )
+
+    def test_a_hung_check_times_out_its_writes_are_undone_and_a_timeout_finding_is_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            late = Path(tmp) / 'late.txt'
+            command = f'echo partial > receipt.txt; {background_writer(late, 1.5)} sleep {HANG}'
+            for label, args, env in (
+                ('flag', ['--check-timeout', '1'], {'JOCHI_STEP': 'step1'}),
+                ('environment', [], {'JOCHI_STEP': 'step1', 'JOCHI_CHECK_TIMEOUT': '1'}),
+            ):
+                with self.subTest(source=label):
+                    started = time.monotonic()
+                    result = self.run_check_cli(h, command, *args, env=env)
+                    self.assert_stopped_quickly(started)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(json.loads(result.stdout), [{
+                        'owner': 'step1', 'check': 'timeout',
+                        'reason': f'Check command timed out after 1s: {command}',
+                    }])
+                    self.assertIn('check timed out after 1s', result.stderr)
+                    self.assertFalse((h.root / 'receipt.txt').exists())
+                    self.assertEqual(h.git('status', '--porcelain'), '')
+            time.sleep(2)
+            self.assertFalse(late.exists(), 'the check kept running after its timeout')
+
+    def test_check_timeout_settings_in_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            previous = os.getcwd()
+            try:
+                os.chdir(h.root)
+                with patch.dict(os.environ, {'JOCHI_CHECK_TIMEOUT': '1'}), patch('sys.stdout') as stdout:
+                    os.environ.pop('JOCHI_STEP', None)
+                    self.assertEqual(jochi.main(['--run-check', f'sleep {HANG}']), 1)
+                printed = ''.join(call.args[0] for call in stdout.write.call_args_list)
+                self.assertEqual(json.loads(printed.splitlines()[0]), [{
+                    'check': 'timeout', 'reason': f'Check command timed out after 1s: sleep {HANG}',
+                }])
+                for raw in ('x', '0'):
+                    with patch.dict(os.environ, {'JOCHI_CHECK_TIMEOUT': raw}), patch('sys.stderr') as stderr:
+                        self.assertEqual(jochi.main(['--run-check', 'true']), 1)
+                    written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+                    self.assertIn(f'JOCHI_CHECK_TIMEOUT must be a whole number of seconds, got {raw!r}', written)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop('JOCHI_CHECK_TIMEOUT', None)
+                    self.assertEqual(jochi.check_timeout_from_env(), jochi.DEFAULT_CHECK_TIMEOUT)
+            finally:
+                os.chdir(previous)
+
+    def test_the_agent_session_passes_the_check_timeout_to_run_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / 'report.json'
+            hung = f'{shlex.quote(str(jochi.CLI))} --run-check {shlex.quote(f"sleep {HANG}")} > {shlex.quote(str(report))}'
+            h = RepoHarness(tmp, actions=[{'write': {'out/alpha/one.json': {'ok': True}}, 'run': [hung]}])
+            started = time.monotonic()
+            state = h.run(limit=1, timeout=HANG, check_timeout=1)
+            self.assert_stopped_quickly(started)
+            self.assertEqual(state['steps']['step1']['attempt_history'][-1]['outcome'], 'pass')
+            self.assertEqual(json.loads(report.read_text(encoding='utf-8'))[0]['owner'], 'step1')
+
+    def test_a_check_still_running_when_the_session_ends_is_killed_with_it(self):
+        # The check has its own process group, so only the runner's record of it can end it.
+        with tempfile.TemporaryDirectory() as tmp:
+            late = Path(tmp) / 'late.txt'
+            check = f'sleep 1.5; echo late > {shlex.quote(str(late))}'
+            background = f'{shlex.quote(str(jochi.CLI))} --run-check {shlex.quote(check)} > /dev/null 2>&1 &'
+            h = RepoHarness(tmp, actions=[
+                {'write': {'out/alpha/one.json': {'ok': True}}, 'run': [background], 'sleep': 0.8},
+            ])
+            h.run(limit=1)
+            time.sleep(2.5)
+            self.assertFalse(late.exists())
 
 
 class StopCommandTests(StopCase):

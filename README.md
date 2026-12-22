@@ -65,7 +65,8 @@ The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, excep
 | `--dry-run` | Validate everything and print the resolved plan; changes nothing. |
 | `--limit N` | Maximum passes for this invocation's run (default 20, minimum 1). |
 | `--max-workers N` | Run up to N ready steps at once, each in its own isolated working copy (default 1: one step at a time in the main tree). See [Concurrent steps](#concurrent-steps). |
-| `--timeout SECONDS` | Timeout for each agent session and each check command (default 3600). A timeout kills the session or check together with everything it started. |
+| `--timeout SECONDS` | Timeout for each agent session (default 3600). A timeout kills the session together with everything it started. |
+| `--check-timeout SECONDS` | Timeout for each check run (default 600): the runner's own, and the agent's through `--run-check`, which gets the value from its session. A timed-out check is killed with everything it started and reported as a `timeout` finding. |
 | `--stop` | Stop the run in this repository from another terminal; its running pass is cancelled. See [Stopping a run](#stopping-a-run). |
 | `--run-check COMMAND` | For agents, not people: run a step's check command at the repository root, pass its output and exit code through, then undo every file it wrote. The pass prompt shows each check in this form. See [Check commands](#check-commands-and-the-findings-contract). |
 
@@ -142,7 +143,7 @@ The check command's **exit code is authoritative**: `0` passes the step, anythin
 **Checks may write files** (receipts, baselines, reports). Only the runner's own check run counts: whatever it writes is committed with the pass, without a `writes` check. The agent's prompt shows the check as `tools/jochi-loop --run-check '<check>'`, which runs the check at the repository root, passes through its output and exit code, and then undoes every non-ignored file the check created, changed, or deleted, so the agent's own check runs never fail its pass.
 
 Every check and every agent session runs with `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a JSON list of its ancestors' ids, in topological order) in its environment, so a check can route a finding upstream without hard-coding step ids, and it sees the same values whether the runner or the agent runs it. Step ids must not contain whitespace.
-- Output that is empty, not JSON, not a non-empty list, or has malformed items becomes one `check-output` finding owned by the active step, with stdout/stderr snippets. A check that exceeds `--timeout` becomes a `timeout` finding.
+- Output that is empty, not JSON, not a non-empty list, or has malformed items becomes one `check-output` finding owned by the active step, with stdout/stderr snippets. A check that exceeds `--check-timeout` becomes a `timeout` finding; through `--run-check`, the agent sees the same finding, exit code 1, and the check's writes undone.
 
 ### Blockers
 

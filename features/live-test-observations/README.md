@@ -41,7 +41,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-14](F-14.md) | JOCHI_STEP and JOCHI_ANCESTORS exist only in the runner's check run | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01, F-04 |
 | [F-15](F-15.md) | Restoring after a check deletes tracked files with non-ASCII names | Fixed (a10da59) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04 |
 | [F-16](F-16.md) | A check killed mid-run leaves its writes behind | Fixed (9e9b099) | [D-06](../../LESSONS.md#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) accepted | [STORY-060](stories/STORY-060.md), F-04 |
-| [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (9e9b099) | [D-06](../../LESSONS.md#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) accepted | [STORY-060](stories/STORY-060.md), F-04 |
+| [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (STORY-061) | [D-07](../../LESSONS.md#d-07--checks-have-their-own-timeout) accepted (D-06 for the first part) | [STORY-061](stories/STORY-061.md), [STORY-060](stories/STORY-060.md), F-04 |
 
 ## Setup effort (from the trial)
 
@@ -71,5 +71,7 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
 **F-04 fix tests:** with a stand-in agent, stage 0 passed in one pass and the check's baseline and receipt were committed without a `writes` entry. The wrapper's edge cases passed, and a bare check command still fails with a `paths` finding (details in [F-04](F-04.md)). Follow-ups: [F-15](F-15.md), [F-16](F-16.md), [F-17](F-17.md).
 
 - **Real Codex run (throwaway clone, revision r20, two-pass limit):** stage 0 passed on pass 1 and stage 1 on pass 2, the first time any jochi run got through stage 1 on its first attempt (214 observations, 17 readings). No `paths` findings. The run stopped at the limit before review-1, so stage reviews are still untested after the F-01 and F-04 fixes.
+
+**F-12 to F-17 fix tests (on main):** the owner-name rule, the step variables in the agent session, restoring non-ASCII names, and stopping with `--stop`, Ctrl-C or a closed terminal all behaved as designed (details in each issue file). The retest found one gap: `--run-check` ignored any timeout ([F-17](F-17.md)).
 
 Comparison with Ralph on day 1: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run has passed a stage review yet. Pass counts are not comparable because jochi counts each review as a pass (F-10).

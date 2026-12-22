@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
+from jochi import processes
 from jochi.workflow import Stop, has_wildcard, load_json, matches_any, writes_may_overlap
 
 _RUN_NUM = re.compile(r'^run-(\d+)$')
@@ -121,19 +122,36 @@ def _restore_snapshot(root, path, saved):
         os.chmod(target, saved[2])
 
 
-def run_without_trace(workdir, command):
+def run_without_trace(workdir, command, *, timeout, groups=None):
     """Run shell `command` at the repository root, undo every file change it made, and return its exit code.
 
     Agents run a step's check through this: only the runner's own check run may leave writes, so a
     check that writes receipts or baselines never fails an agent's pass. Paths the agent had already
     changed are put back exactly as the agent left them, paths that matched HEAD are restored from
     HEAD, and ignored files are left alone.
+
+    The command runs in its own process group, killed whole after `timeout` seconds (then
+    subprocess.TimeoutExpired is raised, after the restore). When `groups` names a folder, the group
+    is recorded there while it runs, so the runner can kill it if the agent session ends first.
     """
     root = Path(git(workdir, 'rev-parse', '--show-toplevel').strip())
     before = {path: _snapshot(root / path) for path in changed_paths(root)}
+    recorded = []
+
+    def record(group_id):
+        if groups:
+            entry = Path(groups) / str(group_id)
+            entry.write_text('', encoding='utf-8')
+            recorded.append(entry)
+
     try:
-        return subprocess.run(command, shell=True, cwd=root).returncode
+        return processes.run_group(
+            command, shell=True, cwd=root, timeout=timeout, should_stop=lambda: False,
+            capture=False, on_start=record,
+        ).returncode
     finally:
+        for entry in recorded:
+            entry.unlink(missing_ok=True)
         revert_paths(root, [path for path in changed_paths(root) if path not in before])
         for path, saved in before.items():
             _restore_snapshot(root, path, saved)

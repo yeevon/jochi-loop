@@ -253,7 +253,7 @@ class ModuleBoundaryTests(unittest.TestCase):
         'workflow': set(),
         'agents': {'workflow'},
         'processes': set(),
-        'workspace': {'workflow'},
+        'workspace': {'workflow', 'processes'},
         'checks': {'workflow', 'processes'},
         'state': {'workflow', 'checks'},
         'runner': {'workflow', 'agents', 'workspace', 'checks', 'state', 'processes'},
