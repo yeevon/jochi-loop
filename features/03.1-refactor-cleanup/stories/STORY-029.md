@@ -1,6 +1,6 @@
 # STORY-029 · Add `dev/skills/refactoring/SKILL.md` for behavior-preserving refactors
 
-**Proposed** · Phase A · Depends on: [STORY-027](STORY-027.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase A · Depends on: [STORY-027](STORY-027.md) · [Feature 03.1](../FEATURE.md)
 
 Write an agent-neutral refactoring skill that turns the Phase C rules into a checklist an agent follows on every extraction commit.
 
