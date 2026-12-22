@@ -1,0 +1,37 @@
+{
+  "parameters": ["topic"],
+  "protected": [
+    "checks/**",
+    "prompts/**",
+    "workflow.json"
+  ],
+  "steps": [
+    {
+      "id": "roster",
+      "prompt": "prompts/roster.md",
+      "writes": ["out/{topic}/roster.json"],
+      "check": "python3 checks/check_roster.py out/{topic}/roster.json {topic}"
+    },
+    {
+      "id": "step_a",
+      "after": ["roster"],
+      "prompt": "prompts/step_a.md",
+      "writes": ["out/{topic}/part_a.json"],
+      "check": "python3 checks/check_part.py step_a out/{topic}/roster.json out/{topic}/part_a.json a"
+    },
+    {
+      "id": "step_b",
+      "after": ["roster"],
+      "prompt": "prompts/step_b.md",
+      "writes": ["out/{topic}/part_b.json"],
+      "check": "python3 checks/check_part.py step_b out/{topic}/roster.json out/{topic}/part_b.json b"
+    },
+    {
+      "id": "reviewer",
+      "after": ["step_a", "step_b"],
+      "prompt": "prompts/reviewer.md",
+      "writes": ["out/{topic}/review.json"],
+      "check": "python3 checks/check_review.py out/{topic}/part_a.json out/{topic}/part_b.json out/{topic}/review.json"
+    }
+  ]
+}

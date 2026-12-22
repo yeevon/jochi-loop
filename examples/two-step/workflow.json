@@ -14,6 +14,7 @@
     },
     {
       "id": "summary",
+      "after": ["spec"],
       "prompt": "prompts/summary.md",
       "writes": ["out/{item}/summary.md"],
       "check": "python3 checks/check_summary.py out/{item}/spec.json out/{item}/summary.md"
