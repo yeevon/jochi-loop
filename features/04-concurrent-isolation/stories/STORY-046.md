@@ -1,6 +1,6 @@
 # STORY-046 · Define the batch model, add `--max-workers`, and validate disjoint `writes`
 
-**Proposed** · Depends on: None · [Feature 04](../FEATURE.md)
+**Implemented** · Depends on: None · [Feature 04](../FEATURE.md)
 
 Settle how concurrent work is counted, scheduled, and recorded before any agent runs concurrently, and refuse workflows whose concurrently-ready steps could write the same file. No execution behavior changes in this story.
 

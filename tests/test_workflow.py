@@ -492,5 +492,67 @@ class PromptRenderingTests(unittest.TestCase):
             self.assertIn('- extract · Empty title', retry_prompt)
 
 
+class WritesOverlapTests(unittest.TestCase):
+    def test_writes_may_overlap_without_double_star(self):
+        cases = [
+            ('out/a.json', 'out/a.json', True),
+            ('out/a.json', 'out/b.json', False),
+            ('out/*.json', 'out/*.json', True),
+            ('out/*.json', 'out/a.json', True),
+            ('out/a_*.json', 'out/b_*.json', True),  # conservative: wildcard segments are never proven apart
+            ('out/x/*.json', 'out/y/*.json', False),
+            ('out/*.json', 'out/x/*.json', False),
+            ('out/lantern/part_a.json', 'out/lantern/part_b.json', False),
+        ]
+        for first, second, expected in cases:
+            with self.subTest(first=first, second=second):
+                self.assertEqual(wf.writes_may_overlap(first, second), expected)
+                self.assertEqual(wf.writes_may_overlap(second, first), expected)
+
+    def test_writes_may_overlap_with_double_star(self):
+        cases = [
+            ('out/a/**', 'out/b/**', False),
+            ('out/a/**', 'out/a/x.json', True),
+            ('out/a/**', 'out/**', True),
+            ('**', 'out/a.json', True),
+            ('out/**/x.json', 'logs/**/x.json', False),
+            ('out/*/x.json', 'out/**', True),
+            ('out/a/**', 'other/b.json', False),
+            ('out/**/**', './out/a/x.json', True),  # repeated ** collapses, ./ is ignored
+        ]
+        for first, second, expected in cases:
+            with self.subTest(first=first, second=second):
+                self.assertEqual(wf.writes_may_overlap(first, second), expected)
+                self.assertEqual(wf.writes_may_overlap(second, first), expected)
+
+    def test_concurrent_pairs_and_groups_follow_the_dag(self):
+        diamond = {
+            'order': ['roster', 'step_a', 'step_b', 'reviewer'],
+            'ancestors': {
+                'roster': [], 'step_a': ['roster'], 'step_b': ['roster'],
+                'reviewer': ['roster', 'step_a', 'step_b'],
+            },
+        }
+        self.assertEqual(wf.concurrent_pairs(diamond), [('step_a', 'step_b')])
+        self.assertEqual(wf.concurrent_groups(diamond), [['step_a', 'step_b']])
+        linear = {'order': ['a', 'b'], 'ancestors': {'a': [], 'b': ['a']}}
+        self.assertEqual(wf.concurrent_pairs(linear), [])
+        self.assertEqual(wf.concurrent_groups(linear), [])
+
+    def test_refuse_overlapping_writes_names_both_steps_and_globs_and_honors_exempt(self):
+        workflow = {
+            'order': ['a', 'b'],
+            'ancestors': {'a': [], 'b': []},
+            'steps_by_id': {
+                'a': {'writes': ['out/*.json']},
+                'b': {'writes': ['out/x.json']},
+            },
+        }
+        with self.assertRaisesRegex(wf.Stop, r"'a' and 'b'.*'out/\*\.json'.*'out/x\.json'"):
+            wf.refuse_overlapping_writes(workflow)
+        workflow['steps_by_id'] = {'a': {'writes': ['blocked.json']}, 'b': {'writes': ['blocked.json']}}
+        wf.refuse_overlapping_writes(workflow, exempt=('blocked.json',))
+
+
 if __name__ == '__main__':
     unittest.main()

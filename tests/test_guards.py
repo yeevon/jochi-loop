@@ -365,6 +365,40 @@ class BlockerAndStopRuleTests(unittest.TestCase):
                 with self.assertRaisesRegex(ralph.Stop, 'Pass limit must be at least 1'):
                     ralph.Runner(Path('.'), limit=limit)
 
+    def test_max_workers_below_one_is_rejected(self):
+        for workers in (0, -1):
+            with self.subTest(workers=workers):
+                with self.assertRaisesRegex(ralph.Stop, 'Max workers must be at least 1'):
+                    ralph.Runner(Path('.'), max_workers=workers)
+
+    def test_overlapping_writes_between_concurrent_steps_stop_only_above_one_worker(self):
+        workflow = diamond_workflow()
+        for step in workflow['steps']:
+            if step['id'] in ('step_a', 'step_b'):
+                step['writes'] = ['out/{topic}/*.json']
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=workflow)
+            with patch.dict(os.environ, h.env()):
+                with self.assertRaisesRegex(ralph.Stop, r"'step_a' and 'step_b'.*out/lantern/\*\.json"):
+                    h.runner(max_workers=2).dry_run()
+                with self.assertRaisesRegex(ralph.Stop, r"'step_a' and 'step_b'"):
+                    h.runner(max_workers=2).run()
+                self.assertFalse((h.root / '.ralph').exists())
+                self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+                self.assertIn('Max workers: 1', h.runner(max_workers=1).dry_run())
+
+    def test_concurrent_run_is_not_available_yet_but_dry_run_previews_groups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=diamond_workflow())
+            with patch.dict(os.environ, h.env()):
+                with self.assertRaisesRegex(ralph.Stop, 'Concurrent execution is not available yet'):
+                    h.runner(max_workers=2).run()
+                self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+                preview = h.runner(max_workers=2).dry_run()
+        self.assertIn('Max workers: 2', preview)
+        self.assertIn('Concurrent: step_a, step_b', preview)
+        self.assertNotIn('Concurrent: roster', preview)
+
     def test_one_pass_after_completion_does_nothing(self):
         # Pinned: the early return does not call save(), invoke an agent, or commit.
         with tempfile.TemporaryDirectory() as tmp:

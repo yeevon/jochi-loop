@@ -84,6 +84,11 @@ def next_ready_step(state, workflow):
     return ready[0] if ready else None
 
 
+def ready_batch(state, workflow, size):
+    """Up to `size` ready step IDs in canonical topological order."""
+    return ready_steps(state, workflow)[:size]
+
+
 def _validate_finding_list(items, expected_owner, label):
     if not isinstance(items, list):
         raise Stop(f'Invalid state file {STATE}: {label} must be a list')

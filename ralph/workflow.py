@@ -394,3 +394,89 @@ def match_path(path, pattern):
 def matches_any(path, patterns):
     """Return True if path matches at least one segment-aware glob pattern."""
     return any(match_path(path, pattern) for pattern in patterns)
+
+
+def _glob_segments(pattern):
+    norm = pattern.strip().replace('\\', '/')
+    segments = [part for part in norm.split('/') if part and part != '.']
+    collapsed = []
+    for part in segments:
+        if part == '**' and collapsed and collapsed[-1] == '**':
+            continue
+        collapsed.append(part)
+    return collapsed
+
+
+def _has_wildcard(segment):
+    return any(char in segment for char in '*?[')
+
+
+def writes_may_overlap(first, second):
+    """Conservatively decide whether two resolved globs could match the same path.
+
+    Errs toward True: a false "overlap" refuses a workflow, a false "disjoint" would let two
+    concurrent steps write one file.
+    """
+    a, b = _glob_segments(first), _glob_segments(second)
+    if '**' not in a and '**' not in b:
+        if len(a) != len(b):
+            return False
+        return not any(
+            not _has_wildcard(x) and not _has_wildcard(y) and x != y for x, y in zip(a, b)
+        )
+
+    def literal_prefix(segments):
+        prefix = []
+        for segment in segments:
+            if _has_wildcard(segment):
+                break
+            prefix.append(segment)
+        return prefix
+
+    pa, pb = literal_prefix(a), literal_prefix(b)
+    return all(x == y for x, y in zip(pa, pb))
+
+
+def concurrent_pairs(workflow):
+    """Step pairs, in canonical order, where neither step is an ancestor of the other."""
+    order = workflow['order']
+    ancestors = workflow['ancestors']
+    return [
+        (first, second)
+        for idx, first in enumerate(order)
+        for second in order[idx + 1:]
+        if first not in ancestors[second] and second not in ancestors[first]
+    ]
+
+
+def concurrent_groups(workflow):
+    """Groups of two or more steps linked by possible concurrency, in canonical order."""
+    parent = {sid: sid for sid in workflow['order']}
+
+    def find(sid):
+        while parent[sid] != sid:
+            parent[sid] = parent[parent[sid]]
+            sid = parent[sid]
+        return sid
+
+    for first, second in concurrent_pairs(workflow):
+        parent[find(second)] = find(first)
+    groups = {}
+    for sid in workflow['order']:
+        groups.setdefault(find(sid), []).append(sid)
+    return [members for members in groups.values() if len(members) > 1]
+
+
+def refuse_overlapping_writes(workflow, exempt=()):
+    """Raise Stop when two possibly concurrent steps have `writes` globs that may overlap."""
+    steps = workflow['steps_by_id']
+    for first, second in concurrent_pairs(workflow):
+        for glob_a in steps[first]['writes']:
+            for glob_b in steps[second]['writes']:
+                if glob_a in exempt or glob_b in exempt:
+                    continue
+                if writes_may_overlap(glob_a, glob_b):
+                    raise Stop(
+                        f'Steps {first!r} and {second!r} may run concurrently but their writes '
+                        f'may overlap: {glob_a!r} and {glob_b!r}'
+                    )

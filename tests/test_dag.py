@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from ralph import runner as ralph
+from ralph import state as state_store
 from tests.harness import REPO_ROOT, TOOLS_RALPH, RepoHarness, diamond_workflow
 
 
@@ -1038,6 +1039,23 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 self.assertEqual(len(parsed_bad), 1)
                 self.assertEqual(parsed_bad[0]['owner'], 'roster')
                 self.assertEqual(parsed_bad[0]['check'], expected_check)
+
+
+class ReadyBatchTests(unittest.TestCase):
+    def test_ready_batch_orders_canonically_caps_size_and_size_one_matches_next_ready(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=diamond_workflow(reverse_declared=True))
+            with patch.dict(os.environ, h.env()):
+                r = h.runner(limit=10)
+                r.start()
+                self.assertEqual(state_store.ready_batch(r.state, r.workflow, 4), ['roster'])
+                r.state['steps']['roster']['status'] = 'passed'
+                self.assertEqual(state_store.ready_batch(r.state, r.workflow, 4), ['step_b', 'step_a'])
+                self.assertEqual(state_store.ready_batch(r.state, r.workflow, 1), ['step_b'])
+                self.assertEqual(
+                    state_store.ready_batch(r.state, r.workflow, 1), [r.next_ready_step()]
+                )
+                self.assertEqual(state_store.ready_batch(r.state, r.workflow, 0), [])
 
 
 if __name__ == '__main__':

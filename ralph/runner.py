@@ -22,9 +22,11 @@ from ralph.agents import (
 )
 from ralph.workflow import (
     Stop,
+    concurrent_groups,
     load_workflow,
     normalize_workflow_ref,
     parse_params,
+    refuse_overlapping_writes,
     resolve_workflow,
     substitute_known,
 )
@@ -39,7 +41,7 @@ class Runner:
     """One run: validate configuration, then execute passes until a stop reason is reached."""
 
     def __init__(self, root, *, workflow=None, params=None, agent=None, agents=None,
-                 limit=None, resume=False, timeout=3600, out=print):
+                 limit=None, resume=False, timeout=3600, max_workers=1, out=print):
         self.root = Path(root).resolve()
         self.workflow_arg = workflow
         self.params_arg = params
@@ -48,6 +50,9 @@ class Runner:
         if limit is not None and limit < 1:
             raise Stop('Pass limit must be at least 1')
         self.limit = DEFAULT_LIMIT if limit is None else limit
+        if max_workers < 1:
+            raise Stop('Max workers must be at least 1')
+        self.max_workers = max_workers
         self.resume = resume
         self.timeout = timeout
         self.out = out
@@ -119,6 +124,15 @@ class Runner:
         entry = cfg['agents'][agent_name]
         validate_agent_executable(self.root, agent_name, entry)
         return cfg, agent_name, entry
+
+    def _check_concurrency(self, resolved):
+        if self.max_workers > 1:
+            refuse_overlapping_writes(resolved, exempt=COMMON_WRITES)
+
+    def _require_concurrency_available(self, resolved):
+        self._check_concurrency(resolved)
+        if self.max_workers > 1:
+            raise Stop('Concurrent execution is not available yet')
 
     # DAG scheduling and state validation
 
@@ -344,6 +358,7 @@ class Runner:
                     f"Run {previous['run_id']} already reached pass limit "
                     f"({previous['passes']} >= {self.limit})"
                 )
+            self._require_concurrency_available(resolved)
             workspace.git(self.root, 'switch', '-q', previous['branch'])
             # Re-check after the switch: the run branch may hold a blocker this branch lacks.
             state_store.refuse_blocked_resume(self.root, previous)
@@ -363,6 +378,7 @@ class Runner:
 
         self.workflow_ref, self.workflow = self._prepare_config(None)
         self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(None)
+        self._require_concurrency_available(self.workflow)
         run_id = workspace.next_run_id(self.root, RUNS)
         branch = f'ralph/{run_id}'
         workspace.git(self.root, 'switch', '-q', '-c', branch)
@@ -402,16 +418,21 @@ class Runner:
         self.agents_config = agents_cfg
         self.agent_name = agent_name
         self.agent_entry = agent_entry
+        self._check_concurrency(resolved)
         cmd_template = self._format_command_template(agent_entry)
         lines = [
             f'Run {run_id} · branch {branch} · workflow {wf_ref}',
             f'Agent: {agent_name} · command: {cmd_template}',
             f'Pass limit: {self.limit}',
+            f'Max workers: {self.max_workers}',
             'Protected: ' + ', '.join(self.protected_globs()),
         ]
         if resolved['params']:
             params_str = ', '.join(f'{k}={v}' for k, v in resolved['params'].items())
             lines.append(f'Parameters: {params_str}')
+        if self.max_workers > 1:
+            for group in concurrent_groups(resolved):
+                lines.append('Concurrent: ' + ', '.join(group))
         for idx, sid in enumerate(resolved['order']):
             step = resolved['steps_by_id'][sid]
             if self.resume:
@@ -439,6 +460,8 @@ def main(argv=None):
     parser.add_argument('--resume', action='store_true', help='Resume an incomplete run')
     parser.add_argument('--dry-run', action='store_true', help='Validate and preview resolved workflow')
     parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
+    parser.add_argument('--max-workers', type=int, default=1,
+                        help='Maximum steps run concurrently in isolated working copies (default: 1)')
     parser.add_argument('--timeout', type=int, default=3600, help='Per-pass and check timeout in seconds')
     args = parser.parse_args(argv)
     try:
@@ -451,6 +474,7 @@ def main(argv=None):
             limit=args.limit,
             resume=args.resume,
             timeout=args.timeout,
+            max_workers=args.max_workers,
         )
         if args.dry_run:
             print(runner.dry_run())
