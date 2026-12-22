@@ -1,6 +1,6 @@
 # STORY-043 · Remove dead and duplicate guards in `ralph/runner.py`
 
-**Proposed** · Phase C · Depends on: [STORY-042](STORY-042.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase C · Depends on: [STORY-042](STORY-042.md) · [Feature 03.1](../FEATURE.md)
 
 Remove only the logic Phase B proved dead or duplicated, keeping every guard that protects a real path.
 

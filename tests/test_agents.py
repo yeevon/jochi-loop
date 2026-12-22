@@ -248,6 +248,31 @@ class AgentsPathResolutionTests(unittest.TestCase):
                     ralph_agents.resolve_agents_path(tmp)
 
 
+class ModuleBoundaryTests(unittest.TestCase):
+    ALLOWED = {
+        'workflow': set(),
+        'agents': {'workflow'},
+        'workspace': {'workflow'},
+        'checks': {'workflow'},
+        'state': {'workflow', 'checks'},
+        'runner': {'workflow', 'agents', 'workspace', 'checks', 'state'},
+    }
+
+    def test_internal_imports_follow_the_layered_graph(self):
+        import ast
+        for module, allowed in self.ALLOWED.items():
+            with self.subTest(module=module):
+                tree = ast.parse((REPO_ROOT / f'ralph/{module}.py').read_text(encoding='utf-8'))
+                imported = set()
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('ralph'):
+                        if node.module == 'ralph':
+                            imported.update(alias.name for alias in node.names)
+                        else:
+                            imported.add(node.module.split('.')[1])
+                self.assertLessEqual(imported, allowed)
+
+
 class SkillAndRunnerNeutralityTests(unittest.TestCase):
     def test_runner_code_never_hardcodes_vendor_names_or_flags(self):
         for path in sorted((REPO_ROOT / 'ralph').glob('*.py')):
