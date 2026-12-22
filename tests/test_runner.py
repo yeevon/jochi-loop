@@ -529,6 +529,16 @@ class StateHistoryAndResumeTests(unittest.TestCase):
 
 
 class DryRunAndCliTests(unittest.TestCase):
+    def test_cli_program_name_is_jochi_loop(self):
+        # BUG-019: usage and argument errors name the command users type.
+        import subprocess
+        result = subprocess.run([str(TOOLS_JOCHI_LOOP), '--help'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(result.stdout.startswith('usage: jochi-loop '), result.stdout[:80])
+        bad = subprocess.run([str(TOOLS_JOCHI_LOOP), '--limit', 'x'], capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn('jochi-loop: error:', bad.stderr)
+
     def test_dry_run_previews_agent_command_template_and_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp)

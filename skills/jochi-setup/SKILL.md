@@ -27,9 +27,9 @@ Each step ends with a command that proves it. Do not move on until it passes.
 2. **Shape.** Choose one step; a linear chain (each step lists the previous in `after`); or a graph, where a reviewer step's check can report a fault owned by an upstream step so the runner sends work back to it. Prefer the smallest shape that fits.
 3. **`workflow.json`** at the repository root, from the template below. Keys: `parameters` (names supplied with `--param`), `protected`, and `steps`, each with `id`, `prompt`, `writes`, `check`, and optionally `after`. Verify: `python3 -c "import json; json.load(open('workflow.json'))"`.
 4. **Prompts.** One file per step under `prompts/`, describing only that step's output: what to produce, the exact format, and the constraints. State no pass counts and no git instructions; the runner adds the paths, findings, and check command itself.
-5. **Checks.** One script per step under `checks/`, following the findings contract below. Run each by hand on a good and a bad input and confirm exit codes and output.
+5. **Checks.** One script per step under `checks/`, following the findings contract below. Run each by hand on a good and a bad input and confirm exit codes and output. Then run `git status --porcelain`: anything new that is not a step's output (caches and build artifacts such as `__pycache__/`, `.pytest_cache/`, `node_modules/`) must be added to `.gitignore`, because an untracked file outside a step's `writes` fails that step's pass with a `paths` finding. Rerun until the only changes are your setup files.
 6. **Dry run.** `<checkout>/tools/jochi-loop --dry-run` with the same `--param KEY=VALUE` values the user will use (add `--max-workers N` if they will). Repeat steps 3 to 5 until it is clean.
-7. **Commit** the setup files (`workflow.json`, `prompts/`, `checks/`, and `agents.json` if added), because a run refuses a dirty tree. Verify: `git status --porcelain` prints nothing.
+7. **Commit** the setup files (`workflow.json`, `prompts/`, `checks/`, `.gitignore` if changed, and `agents.json` if added), because a run refuses a dirty tree. Verify: `git status --porcelain` prints nothing. If you cannot commit (for example, your session cannot write to `.git`), do not work around it: list the files and give the user the exact command, such as `git add workflow.json prompts checks .gitignore && git commit -m 'Set up jochi-loop'`.
 
 ## 3. Templates
 
@@ -121,8 +121,9 @@ Output that is empty, not JSON, or malformed is itself reported as a failure.
 | Refusal naming two steps and their `writes` | Overlapping `writes` between steps that can run together. Make the paths disjoint or add an `after` link. |
 | A `check-output` finding or a `check contract` stop | The check printed non-JSON or an invalid owner. Print only a JSON list of `{owner, check, reason}` and use an active or ancestor step as `owner`. |
 | A `checks modified` stop | The step's agent needed to edit a protected path. Move what it must change out of `protected`, or into `writes`. |
-| `repeated <step>` after two tries | The same `(owner, check)` came back. Drop the `check` name for failures whose text changes, or fix the cause. |
+| `repeated <id>` after two tries (`<id>` is a failure hash) | The same failure identity, `(owner, check)` or `(owner, reason)`, came back. Drop the `check` name for failures whose text changes, or fix the cause. |
+| Every pass fails with a `paths` finding naming cache or build files | Running the check or tests creates untracked files outside `writes`. Add them to `.gitignore` and commit it. |
 
 ## 7. Hand-off
 
-Give the user the exact command, for example `<checkout>/tools/jochi-loop --param module=parser`, and stop. Never start a real run without the user's go-ahead, because each pass spends their agent quota.
+Give the user the exact command, for example `<checkout>/tools/jochi-loop --param module=parser`, preceded by the commit command from step 7 if you could not commit, and stop. Never start a real run without the user's go-ahead, because each pass spends their agent quota.

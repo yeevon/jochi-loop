@@ -60,4 +60,10 @@ Adoption also has a second angle besides the runtime features planned in [Featur
 
 ## Bugs
 
-*None yet.*
+| Bug | Severity | Status |
+| --- | --- | --- |
+| [BUG-017 · The setup guide never says to gitignore caches that running a check creates](bugs/BUG-017.md) | Medium | Fixed |
+| [BUG-018 · The setup guide has no fallback when the agent cannot commit](bugs/BUG-018.md) | Low | Fixed |
+| [BUG-019 · The CLI's usage and errors name `python3 -m jochi.runner`, not `jochi-loop`](bugs/BUG-019.md) | Low | Fixed |
+| [BUG-020 · The README's prerequisites suggest a `--dry-run` that fails outside a workflow repository](bugs/BUG-020.md) | Low | Fixed |
+| [BUG-021 · The setup guide says a repeated stop shows `repeated <step>`; it shows a failure id](bugs/BUG-021.md) | Low | Fixed |

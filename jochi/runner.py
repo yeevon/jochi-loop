@@ -591,7 +591,7 @@ class Runner:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog='jochi-loop', description=__doc__)
     parser.add_argument('--workflow', help='Path to workflow.json (default: workflow.json)')
     parser.add_argument('--param', action='append', default=[], metavar='KEY=VALUE',
                         help='Named workflow parameter (repeatable)')

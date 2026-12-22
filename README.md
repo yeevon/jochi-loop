@@ -8,7 +8,7 @@ The runner knows nothing about your domain. Its entire contract with a target re
 
 ## Quick start
 
-**Prerequisites:** git, Python 3 (standard library only; verified on 3.14), and an agent CLI on your `PATH`. Run `tools/jochi-loop --dry-run` to see which agent is the default (see [`agents.json`](#agentsjson)).
+**Prerequisites:** git, Python 3 (standard library only; verified on 3.14), and an agent CLI on your `PATH`. The bundled agents and the default are listed under [`agents.json`](#agentsjson); `--dry-run` inside a repository with a `workflow.json` shows the agent a run will use.
 
 ### Try the example
 

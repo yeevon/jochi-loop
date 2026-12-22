@@ -45,6 +45,17 @@ class SetupSkillTests(unittest.TestCase):
         for required in ('tools/jochi-loop', 'workflow.json', 'writes', 'protected', '--dry-run', 'owner', 'reason'):
             self.assertIn(required, match.group(2), f'expected {required!r} in SKILL.md body')
 
+    def test_guide_covers_caches_commit_fallback_and_failure_ids(self):
+        # BUG-017, BUG-018, BUG-021
+        body = self.raw
+        self.assertIn('git status --porcelain`: anything new that is not a step', body)
+        self.assertIn('.gitignore', body)
+        self.assertIn('`paths` finding naming cache or build files', body)
+        self.assertIn('If you cannot commit', body)
+        self.assertIn("git add workflow.json prompts checks .gitignore && git commit", body)
+        self.assertNotIn('repeated <step>', body)
+        self.assertIn('`repeated <id>`', body)
+
     def test_workflow_template_loads(self):
         template = fenced_block(self.raw, 'json', '"steps"')
         with tempfile.TemporaryDirectory() as tmp:
