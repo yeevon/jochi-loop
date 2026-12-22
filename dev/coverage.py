@@ -4,7 +4,7 @@
 Usage:
     python3 -B dev/coverage.py                  # report
     python3 -B dev/coverage.py --save PATH      # report and write JSON baseline
-    python3 -B dev/coverage.py --compare PATH   # report; exit 1 on any regression
+    python3 -B dev/coverage.py --compare PATH   # report; exit 1 on any regression (see compare())
 
 Code run in subprocesses (for example main() via tools/ralph) is not traced and
 appears uncovered.
@@ -83,18 +83,40 @@ def print_report(report):
           "traced and appears uncovered.")
 
 
+def totals(report):
+    executed = sum(len(entry["executed"]) for entry in report.values())
+    missing = sum(len(entry["missing"]) for entry in report.values())
+    return executed, missing
+
+
 def compare(report, baseline):
+    """Regressions vs a saved baseline, tolerant of code moving between modules.
+
+    Line numbers shift when code is extracted, so the exact-line and per-module checks apply
+    only to modules whose executable-line count is unchanged. Package-wide, the percentage
+    must not drop and the number of never-executed lines must not grow.
+    """
     regressions = []
     for name, old in baseline.items():
         new = report.get(name)
         if new is None:
-            regressions.append(f"{name}: module missing from current run")
+            continue
+        if len(old["executed"]) + len(old["missing"]) != len(new["executed"]) + len(new["missing"]):
             continue
         if percent(new) < percent(old):
             regressions.append(f"{name}: {percent(old):.1f}% -> {percent(new):.1f}%")
         lost = sorted(set(old["executed"]) & set(new["missing"]))
         if lost:
             regressions.append(f"{name}: no longer executed: {ranges(lost)}")
+
+    old_exec, old_missing = totals(baseline)
+    new_exec, new_missing = totals(report)
+    old_pct = 100.0 * old_exec / (old_exec + old_missing) if old_exec + old_missing else 100.0
+    new_pct = 100.0 * new_exec / (new_exec + new_missing) if new_exec + new_missing else 100.0
+    if new_pct < old_pct:
+        regressions.append(f"package: {old_pct:.1f}% -> {new_pct:.1f}%")
+    if new_missing > old_missing:
+        regressions.append(f"package: never-executed lines grew {old_missing} -> {new_missing}")
     return regressions
 
 
