@@ -36,4 +36,15 @@ Running multiple agents concurrently in one shared working tree breaks path enfo
 
 ## Stories
 
-*To be broken down next in `stories/`.*
+| Story | Depends on |
+| --- | --- |
+| [STORY-046 · Define the batch model, add `--max-workers`, and validate disjoint `writes`](stories/STORY-046.md) | None |
+| [STORY-047 · Add working-copy lifecycle and change detection to `ralph/workspace.py`](stories/STORY-047.md) | STORY-046 |
+| [STORY-048 · Run each step in its own working copy with attributed path checks and copy-back](stories/STORY-048.md) | STORY-047 |
+| [STORY-049 · Dispatch ready steps concurrently and apply their results in order](stories/STORY-049.md) | STORY-048 |
+| [STORY-050 · Resume after partial batch failure, timeouts, and crashes during a batch](stories/STORY-050.md) | STORY-049 |
+| [STORY-051 · Prove Feature 04 on a real concurrent diamond run](stories/STORY-051.md) | STORY-050 |
+
+## Bugs
+
+*None yet.*
