@@ -368,11 +368,6 @@ class Runner:
 
     def run(self):
         self.start()
-        if not self.state['finished'] and self.state['passes'] >= self.limit:
-            raise Stop(
-                f"Run {self.state['run_id']} already reached pass limit "
-                f"({self.state['passes']} >= {self.limit})"
-            )
         while not self.state['finished']:
             self.one_pass()
         step_label = self.state['step_id'] or 'complete'
