@@ -1,4 +1,4 @@
-"""Direct unit tests for ralph.workspace against throwaway git directories."""
+"""Direct unit tests for jochi.workspace against throwaway git directories."""
 import json
 import os
 from pathlib import Path
@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ralph import workspace
+from jochi import workspace
 
 NOTES = ''.join(f'line {i}\n' for i in range(30))
 WRITES = ('out/*.json', 'blocked.json')
-PROTECTED = ('checks/**', '.ralph/**')
+PROTECTED = ('checks/**', '.jochi/**')
 VALID_BLOCKER = {'owner': 's', 'reason': 'r', 'evidence': ['e']}
 
 
@@ -113,24 +113,24 @@ class NextRunIdAndCommitTests(unittest.TestCase):
     def test_next_run_id_considers_run_directories_and_branches(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = init_repo(tmp)
-            runs = Path('.ralph/runs')
+            runs = Path('.jochi/runs')
             self.assertEqual(workspace.next_run_id(root, runs), 'run-001')
             (root / runs / 'run-002').mkdir(parents=True)
             (root / runs / 'not-a-run').mkdir()
             self.assertEqual(workspace.next_run_id(root, runs), 'run-003')
-            workspace.git(root, 'branch', 'ralph/run-007')
-            workspace.git(root, 'branch', 'ralph/other')
+            workspace.git(root, 'branch', 'jochi/run-007')
+            workspace.git(root, 'branch', 'jochi/other')
             self.assertEqual(workspace.next_run_id(root, runs), 'run-008')
 
     def test_commit_pass_commits_everything_and_allows_empty_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = init_repo(tmp)
             (root / 'new.txt').write_text('n', encoding='utf-8')
-            workspace.commit_pass(root, 'ralph run-001 s pass 1 pass')
-            workspace.commit_pass(root, 'ralph run-001 s pass 2 pass')
+            workspace.commit_pass(root, 'jochi run-001 s pass 1 pass')
+            workspace.commit_pass(root, 'jochi run-001 s pass 2 pass')
             self.assertEqual(
                 workspace.git(root, 'log', '--format=%s', '-2').splitlines(),
-                ['ralph run-001 s pass 2 pass', 'ralph run-001 s pass 1 pass'],
+                ['jochi run-001 s pass 2 pass', 'jochi run-001 s pass 1 pass'],
             )
             self.assertEqual(workspace.git(root, 'status', '--porcelain'), '')
 
@@ -252,7 +252,7 @@ class WorkingCopyTests(unittest.TestCase):
     def test_create_copy_is_detached_at_base_outside_the_repo_and_leaves_main_tree_clean(self):
         copy = self.new_copy('step_a')
         self.assertEqual(copy.parent, self.temp_dir.resolve())
-        self.assertTrue(copy.name.startswith('ralph-run-001-step_a-'))
+        self.assertTrue(copy.name.startswith('jochi-run-001-step_a-'))
         self.assertEqual(workspace.git(copy, 'rev-parse', 'HEAD').strip(), self.base)
         self.assertEqual(workspace.git(copy, 'branch', '--show-current').strip(), '')
         self.assertEqual((copy / 'notes.txt').read_text(encoding='utf-8'), NOTES)
@@ -368,10 +368,10 @@ class WorkingCopyTests(unittest.TestCase):
         self.assertFalse(copy.exists())
         self.assertEqual(self.registered(), [])
         workspace.remove_copy(self.root, copy)
-        workspace.remove_copy(self.root, self.temp_dir / 'ralph-never-created')
+        workspace.remove_copy(self.root, self.temp_dir / 'jochi-never-created')
 
     def test_a_user_worktree_with_a_missing_directory_keeps_its_registration(self):
-        # BUG-015: only `ralph-*` copies may be unregistered, never a user's moved worktree.
+        # BUG-015: only `jochi-*` copies may be unregistered, never a user's moved worktree.
         mine = Path(self.tmp.name).resolve() / 'mine'
         workspace.git(self.root, 'worktree', 'add', '--detach', str(mine), self.base)
         moved = mine.with_name('mine-moved')

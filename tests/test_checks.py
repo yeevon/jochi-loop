@@ -1,10 +1,10 @@
-"""Direct unit tests for ralph.checks: findings contract, failure ids, owner validation, execution."""
+"""Direct unit tests for jochi.checks: findings contract, failure ids, owner validation, execution."""
 import json
 import sys
 import tempfile
 import unittest
 
-from ralph import checks
+from jochi import checks
 
 PREFIX = 'Check exited 1 with invalid findings output: '
 

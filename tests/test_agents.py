@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ralph import agents as ralph_agents
-from ralph import workflow as wf
+from jochi import agents as jochi_agents
+from jochi import workflow as wf
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,8 +24,8 @@ class AgentsConfigTests(unittest.TestCase):
 
     def test_bundled_agents_config_valid_and_defines_standard_agents(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = ralph_agents.load_agents(tmp)
-            self.assertEqual(cfg['path'], ralph_agents.BUNDLED_AGENTS)
+            cfg = jochi_agents.load_agents(tmp)
+            self.assertEqual(cfg['path'], jochi_agents.BUNDLED_AGENTS)
             self.assertEqual(cfg['default_agent'], 'codex')
             self.assertTrue({'codex', 'claude', 'gemini'}.issubset(cfg['agents'].keys()))
             for entry in cfg['agents'].values():
@@ -37,9 +37,9 @@ class AgentsConfigTests(unittest.TestCase):
             root = Path(tmp) / 'repo'
             root.mkdir()
 
-            # 1. Falls back to bundled ralph/agents.json when repo has none.
-            bundled = ralph_agents.load_agents(root)
-            self.assertEqual(bundled['path'], ralph_agents.BUNDLED_AGENTS)
+            # 1. Falls back to bundled jochi/agents.json when repo has none.
+            bundled = jochi_agents.load_agents(root)
+            self.assertEqual(bundled['path'], jochi_agents.BUNDLED_AGENTS)
 
             # 2. Repo-local agents.json overrides bundled config.
             repo_cfg = self.write_agents(root / 'agents.json', {
@@ -48,7 +48,7 @@ class AgentsConfigTests(unittest.TestCase):
                 },
                 'default_agent': 'local_a',
             })
-            loaded_local = ralph_agents.load_agents(root)
+            loaded_local = jochi_agents.load_agents(root)
             self.assertEqual(loaded_local['path'], repo_cfg.resolve())
             self.assertEqual(loaded_local['default_agent'], 'local_a')
             self.assertEqual(loaded_local['agents']['local_a']['cwd'], '{workdir}')
@@ -60,14 +60,14 @@ class AgentsConfigTests(unittest.TestCase):
                 },
                 'default_agent': 'custom_b',
             })
-            loaded_custom = ralph_agents.load_agents(root, str(custom_cfg))
+            loaded_custom = jochi_agents.load_agents(root, str(custom_cfg))
             self.assertEqual(loaded_custom['path'], custom_cfg.resolve())
             self.assertEqual(loaded_custom['default_agent'], 'custom_b')
             self.assertEqual(loaded_custom['agents']['custom_b']['cwd'], '{workdir}/sub')
 
             # Explicit --agents pointing to a missing file raises Stop without falling back.
             with self.assertRaisesRegex(wf.Stop, 'Agents config file not found'):
-                ralph_agents.load_agents(root, str(Path(tmp) / 'missing.json'))
+                jochi_agents.load_agents(root, str(Path(tmp) / 'missing.json'))
 
     def test_invalid_json_duplicate_keys_and_schema_errors_raise_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,14 +75,14 @@ class AgentsConfigTests(unittest.TestCase):
 
             self.write_agents(root / 'agents.json', '{not valid json')
             with self.assertRaisesRegex(wf.Stop, 'Invalid agents JSON'):
-                ralph_agents.load_agents(root)
+                jochi_agents.load_agents(root)
 
             self.write_agents(
                 root / 'agents.json',
                 '{"agents": {"a": {"command": ["x"]}, "a": {"command": ["y"]}}, "default_agent": "a"}',
             )
             with self.assertRaisesRegex(wf.Stop, 'Duplicate JSON key'):
-                ralph_agents.load_agents(root)
+                jochi_agents.load_agents(root)
 
             bad_configs = [
                 ([], 'must be a JSON object'),
@@ -99,7 +99,7 @@ class AgentsConfigTests(unittest.TestCase):
             for payload, pattern in bad_configs:
                 self.write_agents(root / 'agents.json', payload)
                 with self.assertRaisesRegex(wf.Stop, pattern):
-                    ralph_agents.load_agents(root)
+                    jochi_agents.load_agents(root)
 
     def test_placeholder_validation_allows_only_supported_tokens(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,8 +119,8 @@ class AgentsConfigTests(unittest.TestCase):
                 },
                 'default_agent': 'all_tokens',
             })
-            cfg = ralph_agents.load_agents(root)
-            rendered_cmd, rendered_cwd, used = ralph_agents.render_agent_invocation(
+            cfg = jochi_agents.load_agents(root)
+            rendered_cmd, rendered_cwd, used = jochi_agents.render_agent_invocation(
                 cfg['agents']['all_tokens'],
                 {
                     'workdir': '/repo',
@@ -152,7 +152,7 @@ class AgentsConfigTests(unittest.TestCase):
                     'default_agent': 'a',
                 })
                 with self.assertRaisesRegex(wf.Stop, pattern):
-                    ralph_agents.load_agents(root)
+                    jochi_agents.load_agents(root)
 
     def test_executable_validation_checks_which_and_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -167,34 +167,34 @@ class AgentsConfigTests(unittest.TestCase):
             non_exec.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
             non_exec.chmod(0o644)
 
-            resolved = ralph_agents.validate_agent_executable(
+            resolved = jochi_agents.validate_agent_executable(
                 root, 'a', {'command': ['{workdir}/bin/my-agent'], 'cwd': '{workdir}'},
             )
             self.assertEqual(resolved, str(good_bin.resolve()))
 
             with self.assertRaisesRegex(wf.Stop, 'not found or not executable'):
-                ralph_agents.validate_agent_executable(
+                jochi_agents.validate_agent_executable(
                     root, 'a', {'command': ['{workdir}/bin/not-executable'], 'cwd': '{workdir}'},
                 )
 
             with self.assertRaisesRegex(wf.Stop, 'not found on PATH'):
-                ralph_agents.validate_agent_executable(
-                    root, 'a', {'command': ['definitely-nonexistent-ralph-binary-xyz'], 'cwd': '{workdir}'},
+                jochi_agents.validate_agent_executable(
+                    root, 'a', {'command': ['definitely-nonexistent-jochi-binary-xyz'], 'cwd': '{workdir}'},
                 )
 
             with self.assertRaisesRegex(wf.Stop, "working directory 'cwd' not found or not a directory"):
-                ralph_agents.validate_agent_executable(
+                jochi_agents.validate_agent_executable(
                     root, 'a', {'command': ['{workdir}/bin/my-agent'], 'cwd': '{workdir}/missing-subdir'},
                 )
 
             with self.assertRaisesRegex(wf.Stop, "working directory 'cwd' not found or not a directory"):
-                ralph_agents.validate_agent_executable(
+                jochi_agents.validate_agent_executable(
                     root, 'a', {'command': ['{workdir}/bin/my-agent'], 'cwd': str(good_bin)},
                 )
 
             sub_dir = root / 'sub'
             sub_dir.mkdir()
-            rendered_cmd, rendered_cwd, _ = ralph_agents.render_agent_invocation(
+            rendered_cmd, rendered_cwd, _ = jochi_agents.render_agent_invocation(
                 {'command': ['bin/my-agent', '--flag'], 'cwd': '{workdir}/sub'},
                 {
                     'workdir': str(root.resolve()),
@@ -221,12 +221,12 @@ class AgentsPathResolutionTests(unittest.TestCase):
             os.chdir(elsewhere)
             try:
                 self.assertEqual(
-                    ralph_agents.resolve_agents_path(root, 'repo-agents.json'),
+                    jochi_agents.resolve_agents_path(root, 'repo-agents.json'),
                     (root / 'repo-agents.json').resolve(),
                 )
                 # Pinned: a relative path missing under the repo falls back to the current directory.
                 self.assertEqual(
-                    ralph_agents.resolve_agents_path(root, 'cwd-agents.json'),
+                    jochi_agents.resolve_agents_path(root, 'cwd-agents.json'),
                     (elsewhere / 'cwd-agents.json').resolve(),
                 )
                 for bad, message in (
@@ -235,7 +235,7 @@ class AgentsPathResolutionTests(unittest.TestCase):
                 ):
                     with self.subTest(spec=bad):
                         with self.assertRaises(wf.Stop) as caught:
-                            ralph_agents.resolve_agents_path(root, bad)
+                            jochi_agents.resolve_agents_path(root, bad)
                         self.assertEqual(str(caught.exception), message)
             finally:
                 os.chdir(previous)
@@ -243,9 +243,9 @@ class AgentsPathResolutionTests(unittest.TestCase):
     def test_missing_bundled_agents_config_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp) / 'no-agents.json'
-            with patch.object(ralph_agents, 'BUNDLED_AGENTS', missing):
+            with patch.object(jochi_agents, 'BUNDLED_AGENTS', missing):
                 with self.assertRaisesRegex(wf.Stop, 'Bundled agents config file not found'):
-                    ralph_agents.resolve_agents_path(tmp)
+                    jochi_agents.resolve_agents_path(tmp)
 
 
 class ModuleBoundaryTests(unittest.TestCase):
@@ -262,11 +262,11 @@ class ModuleBoundaryTests(unittest.TestCase):
         import ast
         for module, allowed in self.ALLOWED.items():
             with self.subTest(module=module):
-                tree = ast.parse((REPO_ROOT / f'ralph/{module}.py').read_text(encoding='utf-8'))
+                tree = ast.parse((REPO_ROOT / f'jochi/{module}.py').read_text(encoding='utf-8'))
                 imported = set()
                 for node in ast.walk(tree):
-                    if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('ralph'):
-                        if node.module == 'ralph':
+                    if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('jochi'):
+                        if node.module == 'jochi':
                             imported.update(alias.name for alias in node.names)
                         else:
                             imported.add(node.module.split('.')[1])
@@ -275,16 +275,24 @@ class ModuleBoundaryTests(unittest.TestCase):
 
 class SkillAndRunnerNeutralityTests(unittest.TestCase):
     def test_runner_code_never_hardcodes_vendor_names_or_flags(self):
-        for path in sorted((REPO_ROOT / 'ralph').glob('*.py')):
+        for path in sorted((REPO_ROOT / 'jochi').glob('*.py')):
             text = path.read_text(encoding='utf-8').lower()
             for forbidden in ('codex', 'claude', 'gemini', 'workspace-write'):
                 with self.subTest(file=path.name, term=forbidden):
-                    self.assertNotIn(forbidden, text, f'ralph/{path.name} must not hardcode {forbidden!r}')
+                    self.assertNotIn(forbidden, text, f'jochi/{path.name} must not hardcode {forbidden!r}')
 
-    def test_neutral_ralph_loop_skill_location_and_hygiene(self):
+    def test_former_project_name_appears_nowhere_in_shipped_code_or_maintainer_docs(self):
+        former_name = 'ral' + 'ph'  # spelled in two parts so this file does not match itself
+        for folder in ('jochi', 'tools', 'skills', 'tests', 'dev/skills'):
+            for path in sorted((REPO_ROOT / folder).rglob('*')):
+                if path.is_file() and '__pycache__' not in path.parts:
+                    with self.subTest(file=str(path.relative_to(REPO_ROOT))):
+                        self.assertNotIn(former_name, path.read_text(encoding='utf-8').lower())
+
+    def test_neutral_jochi_pass_skill_location_and_hygiene(self):
         self.assertFalse((REPO_ROOT / '.agents').exists(), '.agents/ directory must not exist')
-        skill_path = REPO_ROOT / 'skills/ralph-loop/SKILL.md'
-        self.assertTrue(skill_path.is_file(), 'skills/ralph-loop/SKILL.md must exist')
+        skill_path = REPO_ROOT / 'skills/jochi-pass/SKILL.md'
+        self.assertTrue(skill_path.is_file(), 'skills/jochi-pass/SKILL.md must exist')
 
         raw = skill_path.read_text(encoding='utf-8')
         match = re.match(r'^---\n(.*?)\n---\n(.*)$', raw, flags=re.DOTALL)
@@ -300,7 +308,7 @@ class SkillAndRunnerNeutralityTests(unittest.TestCase):
             fm_keys[key] = val.strip()
 
         self.assertEqual(set(fm_keys.keys()), {'name', 'description'})
-        self.assertEqual(fm_keys['name'], 'ralph-loop')
+        self.assertEqual(fm_keys['name'], 'jochi-pass')
         self.assertTrue(fm_keys['description'])
 
         lowered = raw.lower()
@@ -311,7 +319,7 @@ class SkillAndRunnerNeutralityTests(unittest.TestCase):
         for pattern in forbidden_patterns:
             self.assertIsNone(re.search(pattern, lowered), f'Forbidden reference {pattern!r} found in SKILL.md')
 
-        for required in ('tools/ralph', 'writes', 'protected', '.ralph/**', 'check', 'blocked.json', 'upstream', 'retrigger'):
+        for required in ('tools/jochi-loop', 'writes', 'protected', '.jochi/**', 'check', 'blocked.json', 'upstream', 'retrigger'):
             self.assertIn(required, body, f'Expected {required!r} in SKILL.md body')
 
 

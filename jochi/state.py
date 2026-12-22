@@ -1,4 +1,4 @@
-"""Run state: where `.ralph/` lives, how it is persisted, scheduled, and validated on resume.
+"""Run state: where `.jochi/` lives, how it is persisted, scheduled, and validated on resume.
 
 The state dict is the only thing carried between passes and between sessions, so loading
 validates it fully before a resumed run trusts any of it.
@@ -8,14 +8,14 @@ import os
 from pathlib import Path
 import tempfile
 
-from ralph import checks
-from ralph.checks import failure_id
-from ralph.workflow import Stop, load_json
+from jochi import checks
+from jochi.checks import failure_id
+from jochi.workflow import Stop, load_json
 
-RALPH_DIR = Path('.ralph')
-STATE = RALPH_DIR / 'state.json'
-PROGRESS = RALPH_DIR / 'progress.md'
-RUNS = RALPH_DIR / 'runs'
+JOCHI_DIR = Path('.jochi')
+STATE = JOCHI_DIR / 'state.json'
+PROGRESS = JOCHI_DIR / 'progress.md'
+RUNS = JOCHI_DIR / 'runs'
 
 
 def new_step_state():

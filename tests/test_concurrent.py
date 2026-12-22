@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ralph import runner as ralph
+from jochi import runner as jochi
 from tests.harness import RepoHarness, diamond_workflow
 from tests.test_isolation import IsolationCase
 
@@ -104,7 +104,7 @@ class ConcurrentDispatchTests(ConcurrentCase):
             check_queue=[{'exit': 0}, {'exit': 1, 'findings': [finding('roster', 'bad_roster')]}],
         )
         state = h.run(max_workers=2, limit=3)
-        self.assertEqual(self.outcomes(state, 'step_a'), [(2, ralph.failure_id([finding('roster', 'bad_roster')]))])
+        self.assertEqual(self.outcomes(state, 'step_a'), [(2, jochi.failure_id([finding('roster', 'bad_roster')]))])
         self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'superseded')])
         b = self.step(state, 'step_b')
         self.assertEqual((b['status'], b['last_failure'], b['retrigger_failures']), ('pending', None, {}))
@@ -146,8 +146,8 @@ class ConcurrentDispatchTests(ConcurrentCase):
             ],
         )
         state = h.run(max_workers=2, limit=10)
-        self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([fa]))
-        self.assertEqual([o for _, o in self.outcomes(state, 'step_b')], [ralph.failure_id([fb])] * 2)
+        self.assertEqual(state['stop_reason'], 'repeated ' + jochi.failure_id([fa]))
+        self.assertEqual([o for _, o in self.outcomes(state, 'step_b')], [jochi.failure_id([fb])] * 2)
         self.assertEqual(state['passes'], 5)
 
     def repeated_then_halting_sibling(self, halting_action):
@@ -171,12 +171,12 @@ class ConcurrentDispatchTests(ConcurrentCase):
         blocker = {'write': {'blocked.json': {'owner': 'step_b', 'reason': 'r', 'evidence': ['e']}}}
         h, state = self.repeated_then_halting_sibling(blocker)
         self.assertEqual(state['stop_reason'], 'blocked')
-        self.assertEqual(self.outcomes(state, 'step_a')[-1], (4, ralph.failure_id([finding('step_a', 'fa')])))
+        self.assertEqual(self.outcomes(state, 'step_a')[-1], (4, jochi.failure_id([finding('step_a', 'fa')])))
         self.assertEqual(self.outcomes(state, 'step_b')[-1], (5, 'blocked'))
         self.assertIn('step_b pass 5 blocked', h.subjects()[0])
         self.assertEqual(json.loads(h.git('show', 'HEAD:blocked.json'))['owner'], 'step_b')
         with patch.dict(os.environ, h.env()):
-            with self.assertRaisesRegex(ralph.Stop, 'stopped on blocked.json'):
+            with self.assertRaisesRegex(jochi.Stop, 'stopped on blocked.json'):
                 h.runner(resume=True, max_workers=2).start()
         self.assert_no_copies(h)
 
@@ -250,7 +250,7 @@ class ConcurrentDispatchTests(ConcurrentCase):
                 self.assertEqual(state['stop_reason'], 'main tree modified')
                 self.assertEqual(self.outcomes(state, 'step_a'), [(2, 'discarded')])
                 self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'discarded')])
-                self.assertEqual(h.git('rev-parse', '--abbrev-ref', 'HEAD').strip(), 'ralph/run-001')
+                self.assertEqual(h.git('rev-parse', '--abbrev-ref', 'HEAD').strip(), 'jochi/run-001')
                 self.assertIn('step_b pass 3 discarded', h.subjects()[0])
                 self.assertNotIn('agent commit', h.subjects())
                 self.assertEqual(h.git('show', 'HEAD:checks/verify.py'), h.git('show', f'{h.base_sha}:checks/verify.py'))
@@ -271,21 +271,21 @@ class ConcurrentDispatchTests(ConcurrentCase):
             ],
         )
         state = h.run(max_workers=2, limit=10)
-        self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([fa]))
+        self.assertEqual(state['stop_reason'], 'repeated ' + jochi.failure_id([fa]))
         self.assertEqual(self.step(state, 'step_b')['status'], 'passed')
         self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'pass')])
 
     def test_a_worker_error_removes_every_copy_and_saves_nothing_from_the_batch(self):
         h = self.harness(actions={'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')]})
-        real_invoke = ralph.Runner.invoke
+        real_invoke = jochi.Runner.invoke
 
         def invoke(runner, text, workdir=None):
             if 'Step step_b' in text.splitlines()[0]:
-                raise ralph.Stop('worker failed')
+                raise jochi.Stop('worker failed')
             return real_invoke(runner, text, workdir=workdir)
 
-        with patch.object(ralph.Runner, 'invoke', invoke):
-            with self.assertRaisesRegex(ralph.Stop, 'worker failed'):
+        with patch.object(jochi.Runner, 'invoke', invoke):
+            with self.assertRaisesRegex(jochi.Stop, 'worker failed'):
                 h.run(max_workers=2, limit=10)
         self.assertEqual(h.state()['passes'], 1)
         self.assertFalse((h.root / 'out/lantern/part_a.json').exists())

@@ -5,16 +5,16 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from ralph import runner as ralph_runner
-from ralph import workflow as wf
+from jochi import runner as jochi_runner
+from jochi import workflow as wf
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class HygieneTests(unittest.TestCase):
-    def test_no_goblin_return_references_in_ralph_package(self):
+    def test_no_goblin_return_references_in_jochi_package(self):
         forbidden = (r'\bevaluation/', r'\bstory/', r'audit/days', r'stages\.json', r'codex_home', r'\bpreflight\b')
-        for path in (REPO_ROOT / 'ralph').iterdir():
+        for path in (REPO_ROOT / 'jochi').iterdir():
             if path.is_file():
                 text = path.read_text(encoding='utf-8')
                 for pattern in forbidden:
@@ -334,8 +334,8 @@ class GlobMatchingTests(unittest.TestCase):
         self.assertTrue(wf.match_path('checks/nested/deep/roster.py', 'checks/**'))
         self.assertFalse(wf.match_path('checks_other/roster.py', 'checks/**'))
 
-        self.assertTrue(wf.match_path('.ralph/state.json', '.ralph/**'))
-        self.assertTrue(wf.match_path('.ralph/runs/run-001/pass-01.md', '.ralph/**'))
+        self.assertTrue(wf.match_path('.jochi/state.json', '.jochi/**'))
+        self.assertTrue(wf.match_path('.jochi/runs/run-001/pass-01.md', '.jochi/**'))
 
         self.assertTrue(wf.match_path('a/b.json', 'a/**/b.json'))
         self.assertTrue(wf.match_path('a/x/y/b.json', 'a/**/b.json'))
@@ -462,7 +462,7 @@ class PromptRenderingTests(unittest.TestCase):
                 }],
             }), encoding='utf-8')
 
-            runner = ralph_runner.Runner(root, params=['item=apple'], out=lambda _: None)
+            runner = jochi_runner.Runner(root, params=['item=apple'], out=lambda _: None)
             _, runner.workflow = runner._prepare_config(None)
             step = runner.workflow['steps'][0]
 

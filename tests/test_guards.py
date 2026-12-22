@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ralph import runner as ralph
+from jochi import runner as jochi
 from tests.harness import CHECK_SCRIPT, RepoHarness, diamond_workflow
 
 OK_ONE = {'out/alpha/one.json': {'ok': True}}
@@ -224,7 +224,7 @@ class AgentMessageAndTimeoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp, actions=[action])
             state = h.run(limit=1, agent=agent, **options)
-            message = (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8')
+            message = (h.root / '.jochi/runs/run-001/pass-01.md').read_text(encoding='utf-8')
             return state, message
 
     def test_agent_timeout_keeps_partial_message_file(self):
@@ -269,7 +269,7 @@ class LaunchFailureTests(unittest.TestCase):
                 runner = h.runner(agent='stdin_stdout')
                 runner.start()
                 (h.bin / 'stub-agent').unlink()
-                with self.assertRaisesRegex(ralph.Stop, "Agent executable not found for 'stdin_stdout': stub-agent"):
+                with self.assertRaisesRegex(jochi.Stop, "Agent executable not found for 'stdin_stdout': stub-agent"):
                     runner.one_pass()
 
     def test_agent_cwd_removed_after_validation_stops_with_a_clear_error(self):
@@ -284,7 +284,7 @@ class LaunchFailureTests(unittest.TestCase):
                 runner = h.runner(agent='stdin_stdout', agents=str(custom))
                 runner.start()
                 (Path(tmp) / 'agent-cwd').rmdir()
-                with self.assertRaisesRegex(ralph.Stop, "Agent 'stdin_stdout' working directory 'cwd' not found"):
+                with self.assertRaisesRegex(jochi.Stop, "Agent 'stdin_stdout' working directory 'cwd' not found"):
                     runner.one_pass()
 
 
@@ -337,7 +337,7 @@ class BlockerAndStopRuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp, actions=[{'write': {'stray.txt': 'one'}}, {'write': {'stray.txt': 'two'}}])
             state = h.run(limit=10)
-            expected = ralph.failure_id([
+            expected = jochi.failure_id([
                 {'owner': 'step1', 'check': 'paths', 'reason': 'x'},
                 {'owner': 'step1', 'check': 'exists', 'reason': 'y'},
             ])
@@ -357,19 +357,19 @@ class BlockerAndStopRuleTests(unittest.TestCase):
             ])
             state = h.run(limit=10)
             self.assertEqual(h.called_steps(), ['roster', 'step_a', 'roster', 'step_a'])
-            self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([finding('step_a', 's')]))
+            self.assertEqual(state['stop_reason'], 'repeated ' + jochi.failure_id([finding('step_a', 's')]))
 
     def test_limit_below_one_is_rejected(self):
         for limit in (0, -3):
             with self.subTest(limit=limit):
-                with self.assertRaisesRegex(ralph.Stop, 'Pass limit must be at least 1'):
-                    ralph.Runner(Path('.'), limit=limit)
+                with self.assertRaisesRegex(jochi.Stop, 'Pass limit must be at least 1'):
+                    jochi.Runner(Path('.'), limit=limit)
 
     def test_max_workers_below_one_is_rejected(self):
         for workers in (0, -1):
             with self.subTest(workers=workers):
-                with self.assertRaisesRegex(ralph.Stop, 'Max workers must be at least 1'):
-                    ralph.Runner(Path('.'), max_workers=workers)
+                with self.assertRaisesRegex(jochi.Stop, 'Max workers must be at least 1'):
+                    jochi.Runner(Path('.'), max_workers=workers)
 
     def test_overlapping_writes_between_concurrent_steps_stop_only_above_one_worker(self):
         workflow = diamond_workflow()
@@ -379,12 +379,12 @@ class BlockerAndStopRuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp, workflow=workflow)
             with patch.dict(os.environ, h.env()):
-                with self.assertRaisesRegex(ralph.Stop, r"'step_a' and 'step_b'.*out/lantern/\*\.json"):
+                with self.assertRaisesRegex(jochi.Stop, r"'step_a' and 'step_b'.*out/lantern/\*\.json"):
                     h.runner(max_workers=2).dry_run()
-                with self.assertRaisesRegex(ralph.Stop, r"'step_a' and 'step_b'"):
+                with self.assertRaisesRegex(jochi.Stop, r"'step_a' and 'step_b'"):
                     h.runner(max_workers=2).run()
-                self.assertFalse((h.root / '.ralph').exists())
-                self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+                self.assertFalse((h.root / '.jochi').exists())
+                self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
                 self.assertIn('Max workers: 1', h.runner(max_workers=1).dry_run())
 
     def test_dry_run_previews_max_workers_and_concurrent_groups(self):
@@ -417,7 +417,7 @@ class BlockerAndStopRuleTests(unittest.TestCase):
             h.assert_runner_commits(h.state(), base=h.base_sha)
 
 
-STATE_PATH = '.ralph/state.json'
+STATE_PATH = '.jochi/state.json'
 
 
 def invalid(message):
@@ -439,7 +439,7 @@ class ResumeGuardTests(unittest.TestCase):
         h.git('commit', '-q', '-m', 'state fixture')
 
     def assertResumeStops(self, h, message, **options):
-        with self.assertRaises(ralph.Stop) as caught:
+        with self.assertRaises(jochi.Stop) as caught:
             h.run(resume=True, limit=5, **options)
         self.assertEqual(str(caught.exception), message)
 
@@ -452,11 +452,11 @@ class ResumeGuardTests(unittest.TestCase):
             h.git('switch', '-q', '-c', 'scratch')
             h.git('rm', '-q', 'blocked.json')
             h.git('commit', '-q', '-m', 'drop blocker on scratch')
-            with self.assertRaisesRegex(ralph.Stop, 'remove blocked.json'):
+            with self.assertRaisesRegex(jochi.Stop, 'remove blocked.json'):
                 h.run(resume=True, limit=5)
             self.assertEqual(len(h.calls()), 1)
             # Pinned: the guard fires after the branch switch, so the run branch is now checked out.
-            self.assertEqual(h.git('branch', '--show-current').strip(), 'ralph/run-001')
+            self.assertEqual(h.git('branch', '--show-current').strip(), 'jochi/run-001')
 
     def test_resume_without_any_state_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -468,7 +468,7 @@ class ResumeGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp)
             self.commit_state(h, '{not json')
-            with self.assertRaisesRegex(ralph.Stop, rf'^Unreadable state file {STATE_PATH}: '):
+            with self.assertRaisesRegex(jochi.Stop, rf'^Unreadable state file {STATE_PATH}: '):
                 h.run(resume=True, limit=5)
             self.commit_state(h, '[1]')
             self.assertResumeStops(h, invalid('root must be a JSON object'))
@@ -488,11 +488,11 @@ class ResumeGuardTests(unittest.TestCase):
             h = RepoHarness(tmp, actions=[{'write': OK_ONE}, {'write': {'out/alpha/two.json': {'ok': True}}}])
             h.run(limit=1)
             h.git('switch', '-q', '-c', 'scratch')
-            with self.assertRaises(ralph.Stop) as caught:
+            with self.assertRaises(jochi.Stop) as caught:
                 h.run(resume=True, limit=1)
             self.assertEqual(str(caught.exception), 'Run run-001 already reached pass limit (1 >= 1)')
             self.assertEqual(h.git('branch', '--show-current').strip(), 'scratch')
-            h.git('switch', '-q', 'ralph/run-001')
+            h.git('switch', '-q', 'jochi/run-001')
             h.run(resume=True, limit=5)
             h.git('switch', '-q', '-c', 'scratch2')
             self.assertResumeStops(h, 'Run run-001 is already complete')
@@ -502,8 +502,8 @@ class ResumeGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h, _ = self.unfinished_diamond(tmp)
             h.git('switch', '-q', '-c', 'scratch')
-            h.git('branch', '-D', 'ralph/run-001')
-            with self.assertRaisesRegex(ralph.Stop, r'^git failed: switch -q ralph/run-001'):
+            h.git('branch', '-D', 'jochi/run-001')
+            with self.assertRaisesRegex(jochi.Stop, r'^git failed: switch -q jochi/run-001'):
                 h.run(resume=True, limit=5)
 
     def test_state_file_validation_errors_use_exact_messages(self):

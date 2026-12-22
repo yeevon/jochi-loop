@@ -1,4 +1,4 @@
-"""External Ralph loop: one fresh agent session per pass, continuation decided by external checks.
+"""External loop: one fresh agent session per pass, continuation decided by external checks.
 
 `Runner` wires the other modules together (workflow, agents, workspace, checks, state) and owns
 the CLI. It is the only module that prints, so the others can be tested without a run.
@@ -12,16 +12,16 @@ import subprocess
 import sys
 import tempfile
 
-from ralph import checks, workspace
-from ralph import state as state_store
-from ralph.checks import failure_id  # re-exported: tests and callers import it from ralph.runner
-from ralph.state import PROGRESS, RUNS, STATE
-from ralph.agents import (
+from jochi import checks, workspace
+from jochi import state as state_store
+from jochi.checks import failure_id  # re-exported: tests and callers import it from jochi.runner
+from jochi.state import PROGRESS, RUNS, STATE
+from jochi.agents import (
     load_agents,
     render_agent_invocation,
     validate_agent_executable,
 )
-from ralph.workflow import (
+from jochi.workflow import (
     Stop,
     concurrent_groups,
     load_workflow,
@@ -33,7 +33,7 @@ from ralph.workflow import (
     substitute_known,
 )
 
-RUNNER_PROTECTED = ('.ralph/**', '.ralph')
+RUNNER_PROTECTED = ('.jochi/**', '.jochi')
 COMMON_WRITES = ('blocked.json',)
 HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-modified')
 DEFAULT_LIMIT = 20
@@ -382,7 +382,7 @@ class Runner:
         """Run every member's agent session on a thread pool; return {step_id: (message, timed_out, copy)}.
 
         Workers only create a copy, invoke the agent, and return: they never touch run state,
-        `.ralph/`, the main tree, or `self.out`.
+        `.jochi/`, the main tree, or `self.out`.
         """
         run_id = self.state['run_id']
 
@@ -459,7 +459,7 @@ class Runner:
         if state['stop_reason']:
             state['finished'] = True
         state_store.save_state(self.root, state)
-        workspace.commit_pass(self.root, f"ralph {state['run_id']} {step_id} pass {passes} {outcome}")
+        workspace.commit_pass(self.root, f"jochi {state['run_id']} {step_id} pass {passes} {outcome}")
 
     # Run and dry-run
 
@@ -521,7 +521,7 @@ class Runner:
         self._check_concurrency(self.workflow)
         self._require_tracked_agent_executable(self.agent_name, self.agent_entry)
         run_id = workspace.next_run_id(self.root, RUNS)
-        branch = f'ralph/{run_id}'
+        branch = f'jochi/{run_id}'
         workspace.git(self.root, 'switch', '-q', '-c', branch)
         self.state = state_store.new_run_state(
             run_id, self.workflow_ref, self.workflow['params'], self.agent_name, branch,
@@ -552,7 +552,7 @@ class Runner:
             wf_ref, resolved = self._prepare_config(None)
             agents_cfg, agent_name, agent_entry = self._prepare_agent(None)
             run_id = workspace.next_run_id(self.root, RUNS)
-            branch = f'ralph/{run_id}'
+            branch = f'jochi/{run_id}'
 
         self.workflow_ref = wf_ref
         self.workflow = resolved
@@ -598,7 +598,7 @@ def main(argv=None):
     parser.add_argument('--agent', metavar='NAME',
                         help='Agent name from agents.json (default: configured default_agent)')
     parser.add_argument('--agents', metavar='PATH',
-                        help='Path to agents.json (default: <repo>/agents.json or bundled ralph/agents.json)')
+                        help='Path to agents.json (default: <repo>/agents.json or bundled jochi/agents.json)')
     parser.add_argument('--resume', action='store_true', help='Resume an incomplete run')
     parser.add_argument('--dry-run', action='store_true', help='Validate and preview resolved workflow')
     parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
@@ -623,7 +623,7 @@ def main(argv=None):
             return 0
         state = runner.run()
     except Stop as exc:
-        print('Ralph stopped: ' + str(exc), file=sys.stderr)
+        print('jochi-loop stopped: ' + str(exc), file=sys.stderr)
         return 1
     return 0 if state['stop_reason'] == 'complete' else 1
 

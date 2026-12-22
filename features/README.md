@@ -1,12 +1,12 @@
 # Jochi Loop — Features
 
-Jochi Loop is a standalone, generic, agent-agnostic workflow runner evolved from the external `ralph` runner in `goblin-return-rpg`. The `ralph` package and `tools/ralph` CLI naming are kept to reflect its lineage.
+Jochi Loop is a standalone, generic, agent-agnostic workflow runner evolved from the external `ralph` runner in `goblin-return-rpg`. The project was renamed from `ralph` to `jochi` in [Feature 05](05-rename-and-docs/FEATURE.md); Features 01 to 04 keep the old names (`ralph/`, `tools/ralph`, `.ralph/`) as history of what was built.
 
 See [story-pipeline-design.md](../design/story-pipeline-design.md) for the overall redesign context, [IDEAS.md](IDEAS.md) for deferred enhancements, and [backlog/README.md](backlog/README.md) for watchlist items to address only if real failures occur.
 
 ## Build order
 
-Each feature must pass its automated suite and be proven on a real agent run before starting the next feature. Moving forward, every automated run test and every real test run must validate `git log --format=%s <base>..HEAD` on the `ralph/<run_id>` branch and confirm every commit is a runner commit (`ralph <run_id> ...`) matching the pass count — any non-runner commit is a silent failure (an agent committed on its own, which can bypass `git status` path checks).
+Each feature must pass its automated suite and be proven on a real agent run before starting the next feature. Moving forward, every automated run test and every real test run must validate `git log --format=%s <base>..HEAD` on the `jochi/<run_id>` branch and confirm every commit is a runner commit (`jochi <run_id> ...`) matching the pass count — any non-runner commit is a silent failure (an agent committed on its own, which can bypass `git status` path checks).
 
 | # | Feature | Depends on | Status |
 | --- | --- | --- | --- |
@@ -22,8 +22,8 @@ Each feature must pass its automated suite and be proven on a real agent run bef
 
 ## Guiding decisions
 
-- **Keep `ralph` naming:** The Python package (`ralph/`) and CLI entrypoint (`tools/ralph`) stay named `ralph` inside the `jochi-loop` project.
-- **Target repo owns run state and logs:** Runner state and logs live inside the target repository under `.ralph/` (`.ralph/state.json`, `.ralph/progress.md`, `.ralph/runs/<run_id>/pass-NN.md`), committed on that repo's `ralph/<run_id>` branch. `jochi-loop` itself stores no runtime state.
+- **Names (Feature 05):** CLI `tools/jochi-loop`; package `jochi/`; state in `.jochi/`; run branches `jochi/<run_id>`; commit subjects `jochi <run_id> <step> pass <n> <outcome>`; working copies `jochi-<run_id>-<step>-*`; errors `jochi-loop stopped:`; product skills `skills/jochi-pass/` and `skills/jochi-setup/`. No compatibility layer; the full table is in [Feature 05](05-rename-and-docs/FEATURE.md).
+- **Target repo owns run state and logs:** Runner state and logs live inside the target repository under `.jochi/` (`.jochi/state.json`, `.jochi/progress.md`, `.jochi/runs/<run_id>/pass-NN.md`), committed on that repo's `jochi/<run_id>` branch. `jochi-loop` itself stores no runtime state.
 - **One agent per run for initial setup:** All steps in a run use the same configured agent. Per-step model/tier routing (such as Carbon for coder and Neon for reviewer) is deferred to [I-001](IDEAS.md#i-001--per-step-model-or-tier-routing).
 - **Option 2 concurrency isolation:** Concurrent steps run in isolated working copies rather than sharing one working tree, so stray edits are attributable and never reach the main tree.
 - **Domain-agnostic boundary:** `jochi-loop` knows nothing about stories, days, characters, or games. Its only contract with any target project is `workflow.json` and the agent configuration.

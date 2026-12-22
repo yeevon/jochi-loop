@@ -9,7 +9,7 @@ import re
 import shutil
 import string
 
-from ralph.workflow import Stop, load_json, substitute
+from jochi.workflow import Stop, load_json, substitute
 
 BUNDLED_AGENTS = Path(__file__).resolve().parent / 'agents.json'
 ALLOWED_PLACEHOLDERS = ('workdir', 'prompt', 'prompt_file', 'message_file')
@@ -27,7 +27,7 @@ def extract_placeholders(template, *, context='agents'):
 
 
 def resolve_agents_path(root, spec=None):
-    """Resolve agents config path: explicit --agents -> <target-repo>/agents.json -> bundled ralph/agents.json."""
+    """Resolve agents config path: explicit --agents -> <target-repo>/agents.json -> bundled jochi/agents.json."""
     root_path = Path(root).resolve()
     if spec is not None:
         if not isinstance(spec, str) or not spec.strip():

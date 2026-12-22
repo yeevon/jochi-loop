@@ -9,6 +9,6 @@ if sys.prefix == sys.base_prefix and (root / '.venv/bin/python').exists():
     import os
     os.execv(root / '.venv/bin/python', ['python', '-B', *sys.argv])
 sys.path.insert(0, str(root))
-requirements = json.loads((root / 'ralph/requirements.json').read_text(encoding='utf-8'))
+requirements = json.loads((root / 'jochi/requirements.json').read_text(encoding='utf-8'))
 suite = unittest.defaultTestLoader.loadTestsFromNames(requirements['checks'])
 sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())

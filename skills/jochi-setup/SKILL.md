@@ -1,0 +1,128 @@
+---
+name: jochi-setup
+description: Use when the user asks to set up jochi-loop in their project, turning their goal into a workflow.json, prompts, and check scripts that pass tools/jochi-loop --dry-run.
+---
+
+# Set up jochi-loop in a project
+
+jochi-loop runs a workflow of steps. Each pass starts a fresh agent session for one step, then runs that step's external `check` command, and the check alone decides whether to retry, advance, send work back to an upstream step, or stop. Your job here is to write the files that describe the user's work, not to run it.
+
+Do this only in the user's target project, from a normal session. Never run setup from inside a jochi-loop pass.
+
+## 1. Gather inputs
+
+Read the repository first (README, layout, test commands). Ask the user only what the repository cannot answer, in one message:
+
+- the goal: what finished work looks like;
+- the steps: the pieces of work, and which depend on which;
+- each step's output files;
+- how each output is verified: an existing test command, or a new check you will write;
+- which agent CLI they use (only if step 2 of the procedure finds none or several).
+
+## 2. Procedure
+
+Each step ends with a command that proves it. Do not move on until it passes.
+
+1. **Prerequisites.** Verify: `git rev-parse --verify HEAD` (at least one commit) and `git status --porcelain` (empty output: a clean tree); `python3 --version`; the jochi-loop checkout's path (ask if unknown; `<checkout>/tools/jochi-loop` must be executable). Find installed agents by reading `<checkout>/jochi/agents.json` and running `command -v <executable>` for each entry's first `command` item. If none is installed, add `agents.json` at the repository root with an entry for the user's CLI (`command` list with the executable first, optional `cwd`; placeholders `{workdir}`, `{prompt}`, `{prompt_file}`, `{message_file}`; with neither `{prompt}` nor `{prompt_file}` the prompt goes to stdin) and a `default_agent`. Verify with `<checkout>/tools/jochi-loop --dry-run`.
+2. **Shape.** Choose one step; a linear chain (each step lists the previous in `after`); or a graph, where a reviewer step's check can report a fault owned by an upstream step so the runner sends work back to it. Prefer the smallest shape that fits.
+3. **`workflow.json`** at the repository root, from the template below. Keys: `parameters` (names supplied with `--param`), `protected`, and `steps`, each with `id`, `prompt`, `writes`, `check`, and optionally `after`. Verify: `python3 -c "import json; json.load(open('workflow.json'))"`.
+4. **Prompts.** One file per step under `prompts/`, describing only that step's output: what to produce, the exact format, and the constraints. State no pass counts and no git instructions; the runner adds the paths, findings, and check command itself.
+5. **Checks.** One script per step under `checks/`, following the findings contract below. Run each by hand on a good and a bad input and confirm exit codes and output.
+6. **Dry run.** `<checkout>/tools/jochi-loop --dry-run` with the same `--param KEY=VALUE` values the user will use (add `--max-workers N` if they will). Repeat steps 3 to 5 until it is clean.
+7. **Commit** the setup files (`workflow.json`, `prompts/`, `checks/`, and `agents.json` if added), because a run refuses a dirty tree. Verify: `git status --porcelain` prints nothing.
+
+## 3. Templates
+
+`workflow.json`: two steps, the second after the first. `protected` always lists `checks/**`, `prompts/**`, and `workflow.json`, so an agent cannot weaken its own checks.
+
+```json
+{
+  "parameters": ["module"],
+  "protected": ["checks/**", "prompts/**", "workflow.json"],
+  "steps": [
+    {
+      "id": "implement",
+      "prompt": "prompts/implement.md",
+      "writes": ["src/{module}.py"],
+      "check": "python3 checks/check_tests.py implement python3 -B -m unittest discover"
+    },
+    {
+      "id": "docs",
+      "after": ["implement"],
+      "prompt": "prompts/docs.md",
+      "writes": ["docs/{module}.md"],
+      "check": "python3 checks/check_docs.py docs/{module}.md"
+    }
+  ]
+}
+```
+
+Prompt (`prompts/implement.md`). Placeholders such as `{module}` are substituted; every placeholder must be a declared parameter.
+
+```markdown
+# Implement {module}
+
+Create `src/{module}.py` so that the existing tests for `{module}` pass.
+Keep to the standard library. Do not edit tests.
+```
+
+Check script wrapping an existing test command (`checks/check_tests.py`). Usage: `python3 checks/check_tests.py <owner step id> <command...>`. On failure it reports one finding owned by that step with the tail of the output as `reason` and no `check` name. Failure identity is `(owner, check)`, or `(owner, reason)` when there is no `check`, and the same identity repeating stops the run as `repeated`; leaving `check` out lets the identity change as the output changes, so a failure the agent is fixing does not stop the run after two tries.
+
+```python
+import json
+import subprocess
+import sys
+
+TAIL_LINES = 40
+
+
+def main():
+    owner, command = sys.argv[1], sys.argv[2:]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(json.dumps([{'owner': owner, 'reason': f'Could not run {command!r}: {exc}'}]))
+        return 1
+    if result.returncode == 0:
+        return 0
+    tail = (result.stdout + result.stderr).strip().splitlines()[-TAIL_LINES:]
+    print(json.dumps([{'owner': owner, 'reason': '\n'.join(tail) or f'Exit code {result.returncode}'}]))
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
+```
+
+## 4. Findings contract
+
+A check's exit code is authoritative: `0` passes. Otherwise it prints a JSON list on stdout, each item an object:
+
+- `owner` (required): the step that must fix it, either the active step or one of its ancestors. Any other owner halts the run.
+- `reason` (required): what is wrong, written so the next pass can act on it.
+- `check` (optional): a stable name for a defect that always looks the same, such as `missing-file`. Use it for structural defects, not for wrapped test output.
+
+Output that is empty, not JSON, or malformed is itself reported as a failure.
+
+## 5. Rules
+
+- Steps that may run at the same time (neither is an ancestor of the other) need disjoint `writes`; globs differing only in a wildcard segment count as overlapping.
+- Outputs must not be gitignored: ignored files are not committed and not copied back from a working copy.
+- A check that finds an upstream step's fault uses that step as `owner`, so the runner retriggers it.
+- Never weaken, skip, or loosen a check to make a dry run or a run pass. Fix the prompt or the output.
+- Keep every check, prompt, and the workflow file under `protected`.
+
+## 6. Common mistakes
+
+| Symptom | Cause and fix |
+| --- | --- |
+| The run refuses to start, naming uncommitted files | Dirty tree. Commit or discard the files, then rerun. |
+| An error naming an unknown `{param}` | A placeholder is not in `parameters`. Declare it, or remove the braces. |
+| Refusal naming two steps and their `writes` | Overlapping `writes` between steps that can run together. Make the paths disjoint or add an `after` link. |
+| A `check-output` finding or a `check contract` stop | The check printed non-JSON or an invalid owner. Print only a JSON list of `{owner, check, reason}` and use an active or ancestor step as `owner`. |
+| A `checks modified` stop | The step's agent needed to edit a protected path. Move what it must change out of `protected`, or into `writes`. |
+| `repeated <step>` after two tries | The same `(owner, check)` came back. Drop the `check` name for failures whose text changes, or fix the cause. |
+
+## 7. Hand-off
+
+Give the user the exact command, for example `<checkout>/tools/jochi-loop --param module=parser`, and stop. Never start a real run without the user's go-ahead, because each pass spends their agent quota.

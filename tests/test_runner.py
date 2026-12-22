@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ralph import runner as ralph
-from tests.harness import CHECK_SCRIPT, REPO_ROOT, STUB, TOOLS_RALPH, RepoHarness
+from jochi import runner as jochi
+from tests.harness import CHECK_SCRIPT, REPO_ROOT, STUB, TOOLS_JOCHI_LOOP, RepoHarness
 
 
 
@@ -43,7 +43,7 @@ class ExternalCheckTests(unittest.TestCase):
             self.assertEqual(state['steps']['step1']['status'], 'needs_retry')
             self.assertEqual(state['step_id'], 'step1')
             self.assertEqual(state['stop_reason'], 'limit')
-            self.assertIn('All checks pass', (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8'))
+            self.assertIn('All checks pass', (h.root / '.jochi/runs/run-001/pass-01.md').read_text(encoding='utf-8'))
             self.assertTrue(all('Step step1' in c['prompt'].splitlines()[0] for c in h.calls()))
 
     def test_non_json_or_empty_failing_check_output_recorded_cleanly(self):
@@ -66,8 +66,8 @@ class ExternalCheckTests(unittest.TestCase):
     def test_failure_id_uses_reason_when_check_field_omitted(self):
         f1 = [{'owner': 'step1', 'reason': 'Missing title'}]
         f2 = [{'owner': 'step1', 'reason': 'Missing summary'}]
-        self.assertNotEqual(ralph.failure_id(f1), ralph.failure_id(f2))
-        self.assertEqual(ralph.failure_id(f1 + f2), ralph.failure_id(f2 + f1))
+        self.assertNotEqual(jochi.failure_id(f1), jochi.failure_id(f2))
+        self.assertEqual(jochi.failure_id(f1 + f2), jochi.failure_id(f2 + f1))
 
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(
@@ -121,7 +121,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
                             self.assertFalse(temp_prompt.exists(), 'Temporary prompt_file must be cleaned up')
 
                     self.assertEqual(
-                        (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8'),
+                        (h.root / '.jochi/runs/run-001/pass-01.md').read_text(encoding='utf-8'),
                         msg1,
                     )
 
@@ -138,7 +138,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
             state = h.run(agent='stdin_stdout', limit=1)
             self.assertEqual(state['step_id'], 'step2')
             self.assertEqual(state['steps']['step1']['status'], 'passed')
-            saved_msg = (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8')
+            saved_msg = (h.root / '.jochi/runs/run-001/pass-01.md').read_text(encoding='utf-8')
             self.assertIn('No final message (agent exited 0).', saved_msg)
             self.assertIn('diagnostic warning from agent', saved_msg)
 
@@ -147,24 +147,24 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
             h = RepoHarness(tmp)
             initial_branch = h.git('branch', '--show-current').strip()
 
-            with self.assertRaisesRegex(ralph.Stop, r"Unknown agent 'nonexistent'.*stdin_file"):
+            with self.assertRaisesRegex(jochi.Stop, r"Unknown agent 'nonexistent'.*stdin_file"):
                 h.run(agent='nonexistent')
             self.assertEqual(h.git('branch', '--show-current').strip(), initial_branch)
-            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+            self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
             self.assertEqual(h.calls(), [])
 
             broken_agents = Path(tmp) / 'broken-agents.json'
             broken_agents.write_text(json.dumps({
                 'agents': {
-                    'ghost': {'command': ['missing-binary-for-ralph-test']},
+                    'ghost': {'command': ['missing-binary-for-jochi-test']},
                 },
                 'default_agent': 'ghost',
             }), encoding='utf-8')
 
-            with self.assertRaisesRegex(ralph.Stop, 'executable not found'):
+            with self.assertRaisesRegex(jochi.Stop, 'executable not found'):
                 h.run(agents=str(broken_agents))
             self.assertEqual(h.git('branch', '--show-current').strip(), initial_branch)
-            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+            self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
 
     def test_missing_cwd_rejected_before_branch_creation_and_relative_command_runs_in_subdir_cwd(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,10 +191,10 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
                 'default_agent': 'rel_sub',
             }), encoding='utf-8')
 
-            with self.assertRaisesRegex(ralph.Stop, "working directory 'cwd' not found"):
+            with self.assertRaisesRegex(jochi.Stop, "working directory 'cwd' not found"):
                 h.run(agents=str(custom_agents))
             self.assertEqual(h.git('branch', '--show-current').strip(), initial_branch)
-            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+            self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
             self.assertEqual(h.calls(), [])
 
             (h.root / 'sub').mkdir()
@@ -225,10 +225,10 @@ class PathEnforcementTests(unittest.TestCase):
             self.assertEqual((h.root / 'checks/verify.py').read_text(encoding='utf-8'), CHECK_SCRIPT)
             self.assertFalse((h.root / 'out/alpha/one.json').exists())
 
-    def test_editing_ralph_state_halts_with_checks_modified(self):
+    def test_editing_jochi_state_halts_with_checks_modified(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp, actions=[{
-                'write': {'.ralph/state.json': '{"forged": true}'},
+                'write': {'.jochi/state.json': '{"forged": true}'},
             }])
             state = h.run(limit=5)
             self.assertEqual(state['stop_reason'], 'checks modified')
@@ -319,7 +319,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp)
             (h.root / 'dirty.txt').write_text('uncommitted', encoding='utf-8')
-            with self.assertRaisesRegex(ralph.Stop, 'Uncommitted'):
+            with self.assertRaisesRegex(jochi.Stop, 'Uncommitted'):
                 h.run()
             self.assertEqual(h.calls(), [])
 
@@ -327,9 +327,9 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             h = RepoHarness(tmp)
             h.git('rm', '-q', 'prompts/step2.md')
             h.git('commit', '-q', '-m', 'remove step2 prompt')
-            with self.assertRaisesRegex(ralph.Stop, 'Missing prompt file'):
+            with self.assertRaisesRegex(jochi.Stop, 'Missing prompt file'):
                 h.run()
-            self.assertNotIn('ralph/', h.git('branch', '--show-current'))
+            self.assertNotIn('jochi/', h.git('branch', '--show-current'))
 
     def test_per_pass_state_schema_commits_and_progress_lines_with_no_temp_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -362,16 +362,16 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             final = h.state()
             self.assertEqual(final['stop_reason'], 'complete')
             self.assertEqual(
-                sorted(p.name for p in (h.root / '.ralph').iterdir()),
+                sorted(p.name for p in (h.root / '.jochi').iterdir()),
                 ['progress.md', 'runs', 'state.json'],
             )
-            self.assertEqual(h.git('branch', '--show-current').strip(), 'ralph/run-001')
+            self.assertEqual(h.git('branch', '--show-current').strip(), 'jochi/run-001')
             subjects = h.subjects()
-            self.assertEqual(subjects[0], 'ralph run-001 step2 pass 3 pass')
-            self.assertEqual(subjects[1], 'ralph run-001 step1 pass 2 pass')
-            self.assertTrue(subjects[2].startswith('ralph run-001 step1 pass 1 '))
+            self.assertEqual(subjects[0], 'jochi run-001 step2 pass 3 pass')
+            self.assertEqual(subjects[1], 'jochi run-001 step1 pass 2 pass')
+            self.assertTrue(subjects[2].startswith('jochi run-001 step1 pass 1 '))
 
-            lines = (h.root / '.ralph/progress.md').read_text(encoding='utf-8').splitlines()
+            lines = (h.root / '.jochi/progress.md').read_text(encoding='utf-8').splitlines()
             commits = h.git('log', '--reverse', '--format=%H %P').splitlines()[1:]
             self.assertEqual(len(lines), 3)
             for line, commit in zip(lines, commits):
@@ -397,22 +397,22 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 (None, 'step2', False, 'arg_stdout'),
             )
 
-            with self.assertRaisesRegex(ralph.Stop, 'Unfinished run run-001 at step step2'):
+            with self.assertRaisesRegex(jochi.Stop, 'Unfinished run run-001 at step step2'):
                 h.run()
 
-            with self.assertRaisesRegex(ralph.Stop, 'Conflicting --param'):
+            with self.assertRaisesRegex(jochi.Stop, 'Conflicting --param'):
                 h.run(resume=True, params=['item=beta'])
 
-            with self.assertRaisesRegex(ralph.Stop, 'Conflicting --workflow'):
+            with self.assertRaisesRegex(jochi.Stop, 'Conflicting --workflow'):
                 h.run(resume=True, workflow='other.json')
 
             dry_resumed = h.dry_run(resume=True)
-            self.assertIn('Run run-001 · branch ralph/run-001', dry_resumed)
+            self.assertIn('Run run-001 · branch jochi/run-001', dry_resumed)
             self.assertIn('Agent: arg_stdout', dry_resumed)
             self.assertIn('Parameters: item=alpha', dry_resumed)
 
             calls_before = len(h.calls())
-            with self.assertRaisesRegex(ralph.Stop, 'already reached pass limit'):
+            with self.assertRaisesRegex(jochi.Stop, 'already reached pass limit'):
                 h.run(resume=True, limit=1)
             self.assertEqual(len(h.calls()), calls_before)
 
@@ -439,7 +439,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertEqual(first['passes'], 1)
             self.assertEqual(first['agent'], 'stdin_file')
 
-            # Switch away from ralph/run-001 before --resume to verify branch-switch commit auditing (BUG-009).
+            # Switch away from jochi/run-001 before --resume to verify branch-switch commit auditing (BUG-009).
             h.git('switch', '-q', '-c', 'scratch-inspect')
             h.git('commit', '-q', '--allow-empty', '-m', 'scratch inspection commit')
 
@@ -454,14 +454,14 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertIn('Step step1', calls[0]['prompt'])
             self.assertIn('Step step2', calls[1]['prompt'])
 
-            progress_lines = (h.root / '.ralph/progress.md').read_text(encoding='utf-8').splitlines()
+            progress_lines = (h.root / '.jochi/progress.md').read_text(encoding='utf-8').splitlines()
             self.assertEqual(len(progress_lines), 2)
             self.assertIn(' · agent stdin_file · step step1 · pass 1 · ', progress_lines[0])
             self.assertIn(' · agent arg_stdout · step step2 · pass 2 · ', progress_lines[1])
 
-            with self.assertRaisesRegex(ralph.Stop, 'already complete'):
+            with self.assertRaisesRegex(jochi.Stop, 'already complete'):
                 h.run(resume=True, agent='stdin_stdout', limit=5)
-            with self.assertRaisesRegex(ralph.Stop, 'already complete'):
+            with self.assertRaisesRegex(jochi.Stop, 'already complete'):
                 h.dry_run(resume=True, agent='stdin_stdout')
 
     def test_cross_agent_resume_after_repeated_failure_clears_failure_and_keeps_findings(self):
@@ -508,7 +508,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertEqual(blocked_state['stop_reason'], 'blocked')
             self.assertTrue(blocked_state['finished'])
 
-            with self.assertRaisesRegex(ralph.Stop, 'remove blocked.json'):
+            with self.assertRaisesRegex(jochi.Stop, 'remove blocked.json'):
                 h.run(resume=True, agent='stdin_stdout', limit=5)
             self.assertEqual(len(h.calls()), 1)
 
@@ -533,13 +533,13 @@ class DryRunAndCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp)
             preview = h.dry_run(agent='arg_stdout')
-            self.assertIn('Run run-001 · branch ralph/run-001 · workflow workflow.json', preview)
+            self.assertIn('Run run-001 · branch jochi/run-001 · workflow workflow.json', preview)
             self.assertIn(
                 'Agent: arg_stdout · command: stub-agent --name arg_stdout --prompt-arg {prompt} --stdout',
                 preview,
             )
             self.assertIn('Pass limit: 20', preview)
-            self.assertIn('Protected: checks/**, prompts/**, workflow.json, agents.json, .ralph/**, .ralph', preview)
+            self.assertIn('Protected: checks/**, prompts/**, workflow.json, agents.json, .jochi/**, .jochi', preview)
             self.assertIn('Step 1: step1', preview)
             self.assertIn('writes: out/alpha/*.json', preview)
             self.assertIn('out/alpha/two.json', preview)
@@ -548,7 +548,7 @@ class DryRunAndCliTests(unittest.TestCase):
             branches = h.git('branch', '--format=%(refname:short)').split()
             self.assertEqual(len(branches), 1)
 
-            with self.assertRaisesRegex(ralph.Stop, "Unknown agent 'bogus'"):
+            with self.assertRaisesRegex(jochi.Stop, "Unknown agent 'bogus'"):
                 h.dry_run(agent='bogus')
 
     def test_cli_wrapper_runs_and_resumes_across_agents_in_external_target_repository(self):
@@ -574,7 +574,7 @@ class DryRunAndCliTests(unittest.TestCase):
             self.assertEqual(part2.returncode, 0, part2.stderr)
             self.assertEqual(h.state()['stop_reason'], 'complete')
             self.assertEqual(h.state()['agent'], 'stdin_stdout')
-            self.assertFalse((REPO_ROOT / '.ralph').exists())
+            self.assertFalse((REPO_ROOT / '.jochi').exists())
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-# Ralph pass · Step {step_id}
+# jochi-loop pass · Step {step_id}
 
 You are one fresh pass of an external workflow loop. Complete step `{step_id}` only, run its check command, and stop. The runner decides whether to retry or advance. Do not count passes, commit changes, or edit files outside the writable paths below.
 
@@ -16,7 +16,7 @@ You are one fresh pass of an external workflow loop. Complete step `{step_id}` o
 - Common blocker path: `blocked.json`
 - Protected paths: {protected}
 
-Edits outside the writable paths are reverted and fail the pass. Modifying any protected path or `.ralph/**` immediately halts the run.
+Edits outside the writable paths are reverted and fail the pass. Modifying any protected path or `.jochi/**` immediately halts the run.
 
 ## Previous findings
 

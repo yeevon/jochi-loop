@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ralph import runner as ralph
-from ralph import state as state_store
-from tests.harness import REPO_ROOT, TOOLS_RALPH, RepoHarness, diamond_workflow
+from jochi import runner as jochi
+from jochi import state as state_store
+from tests.harness import REPO_ROOT, TOOLS_JOCHI_LOOP, RepoHarness, diamond_workflow
 
 
 class DagSchedulingAndStateTests(unittest.TestCase):
@@ -155,7 +155,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     r.one_pass()
                 snap5 = h.state()
                 # Self last_failure hashes only [C1], excluding carried-over [R1].
-                self.assertEqual(snap5['steps']['step_a']['last_failure'], ralph.failure_id([c1]))
+                self.assertEqual(snap5['steps']['step_a']['last_failure'], jochi.failure_id([c1]))
                 self.assertEqual(snap5['steps']['step_a']['retrigger_findings'], [r1])
                 self.assertEqual(snap5['steps']['step_a']['findings'], [c1])
 
@@ -234,7 +234,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 self.assertEqual(snap7['steps']['step_b']['status'], 'needs_retry')
                 self.assertEqual(
                     snap7['steps']['step_b']['retrigger_failures']['reviewer'],
-                    ralph.failure_id([fb2]),
+                    jochi.failure_id([fb2]),
                 )
 
                 r.one_pass()  # Pass 8: step_b
@@ -378,7 +378,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
             final = h.state()
             h.assert_runner_commits(final)
             self.assertEqual(final['passes'], 9)
-            self.assertEqual(final['stop_reason'], 'repeated ' + ralph.failure_id([hb1]))
+            self.assertEqual(final['stop_reason'], 'repeated ' + jochi.failure_id([hb1]))
             self.assertEqual(final['step_id'], 'step_b')
 
     def test_invalid_finding_owners_halt_immediately_with_check_contract(self):
@@ -443,14 +443,14 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     self.assertIn(allowed_text, contract_finding['reason'])
                     self.assertTrue(any(bad_owner in line and allowed_text in line for line in out_lines))
 
-                    progress = (h.root / '.ralph/progress.md').read_text(encoding='utf-8')
+                    progress = (h.root / '.jochi/progress.md').read_text(encoding='utf-8')
                     self.assertIn('check-contract', progress)
                     self.assertIn(bad_owner, progress)
                     self.assertIn(allowed_text, progress)
                     subjects = h.assert_runner_commits(state)
                     self.assertEqual(
                         subjects[0],
-                        f"ralph {state['run_id']} {failing_step} pass {expected_passes} check-contract",
+                        f"jochi {state['run_id']} {failing_step} pass {expected_passes} check-contract",
                     )
 
     def test_resume_after_check_contract_halt_completes_once_check_is_fixed(self):
@@ -590,7 +590,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 ],
             )
             state = h.run(limit=10)
-            self.assertEqual(state['stop_reason'], 'repeated ' + ralph.failure_id([f1]))
+            self.assertEqual(state['stop_reason'], 'repeated ' + jochi.failure_id([f1]))
             self.assertEqual(state['passes'], 3)
             self.assertEqual(state['step_id'], 'step_a')
             self.assertEqual(state['steps']['roster']['status'], 'passed')
@@ -621,8 +621,8 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 ],
             )
             state = h.run(limit=10)
-            expected_owner_fid = ralph.failure_id([fa_repeat])
-            expected_pass_fid = ralph.failure_id([fa_repeat, fb_new])
+            expected_owner_fid = jochi.failure_id([fa_repeat])
+            expected_pass_fid = jochi.failure_id([fa_repeat, fb_new])
             self.assertEqual(state['stop_reason'], f'repeated {expected_owner_fid}')
             self.assertTrue(state['finished'])
             self.assertEqual(state['passes'], 6)
@@ -634,8 +634,8 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
             self.assertEqual(state['steps']['reviewer']['attempt_history'][-1]['outcome'], expected_pass_fid)
 
             subjects = h.assert_runner_commits(state)
-            self.assertEqual(subjects[0], f'ralph run-001 reviewer pass 6 {expected_pass_fid}')
-            progress_last = (h.root / '.ralph/progress.md').read_text(encoding='utf-8').splitlines()[-1]
+            self.assertEqual(subjects[0], f'jochi run-001 reviewer pass 6 {expected_pass_fid}')
+            progress_last = (h.root / '.jochi/progress.md').read_text(encoding='utf-8').splitlines()[-1]
             self.assertIn(f'failure {expected_pass_fid}', progress_last)
 
     def test_distinct_findings_across_retriggers_continue_without_premature_stop(self):
@@ -778,13 +778,13 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 actions=[{'write': {'out/lantern/roster.json': {'ok': True}}}],
             )
             base_state = h.run(limit=1)
-            state_path = h.root / '.ralph/state.json'
+            state_path = h.root / '.jochi/state.json'
 
             def write_mutated(mutator):
                 bad = copy.deepcopy(base_state)
                 mutator(bad)
                 state_path.write_text(json.dumps(bad, indent=2), encoding='utf-8')
-                h.git('add', '.ralph/state.json')
+                h.git('add', '.jochi/state.json')
                 h.git('commit', '-q', '-m', 'corrupt state fixture')
 
             mutations = [
@@ -818,7 +818,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
             ]
             for mutator, pattern in mutations:
                 write_mutated(mutator)
-                with self.assertRaisesRegex(ralph.Stop, pattern):
+                with self.assertRaisesRegex(jochi.Stop, pattern):
                     h.run(resume=True, limit=5)
 
     def test_dry_run_renders_topological_order_and_after_lines_without_side_effects(self):
@@ -857,7 +857,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
             self.assertIn(expected_fragment, preview)
             self.assertEqual(h.calls(), [])
             self.assertEqual(h.git('status', '--porcelain'), '')
-            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+            self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
 
     def test_diamond_and_two_step_examples_dry_run_and_review_check_contract(self):
         diamond_dir = REPO_ROOT / 'examples/diamond'
@@ -877,7 +877,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                     [
                         'Step 1: spec', '  after: none', 'Step 2: summary', '  after: spec',
                         'Agent: codex · command: codex exec -C {workdir}',
-                        'Protected: checks/**, prompts/**, workflow.json, .ralph/**, .ralph',
+                        'Protected: checks/**, prompts/**, workflow.json, .jochi/**, .jochi',
                         'out/lantern/spec.json', 'out/lantern/summary.md',
                         'python3 checks/check_spec.py out/lantern/spec.json lantern',
                     ],
@@ -894,7 +894,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 ),
             ):
                 in_place = subprocess.run(
-                    ['bash', str(TOOLS_RALPH), '--param', param, '--dry-run'],
+                    ['bash', str(TOOLS_JOCHI_LOOP), '--param', param, '--dry-run'],
                     cwd=src_dir,
                     env=env,
                     capture_output=True,
@@ -908,7 +908,7 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 shutil.copytree(src_dir, copied)
                 subprocess.run(['git', '-C', str(copied), 'init', '-q'], check=True)
                 copied_dry = subprocess.run(
-                    ['bash', str(TOOLS_RALPH), '--param', param, '--dry-run'],
+                    ['bash', str(TOOLS_JOCHI_LOOP), '--param', param, '--dry-run'],
                     cwd=copied,
                     env=env,
                     capture_output=True,

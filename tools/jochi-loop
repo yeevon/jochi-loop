@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Start or resume an external jochi-loop run:
+#   tools/jochi-loop [--workflow PATH] [--param KEY=VALUE ...] [--agent NAME] [--agents PATH] [--resume] [--dry-run] [--limit N] [--max-workers N] [--timeout SECONDS]
+set -euo pipefail
+JOCHI_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -x "${JOCHI_ROOT}/.venv/bin/python" ]]; then
+  PYTHON="${JOCHI_ROOT}/.venv/bin/python"
+else
+  PYTHON="python3"
+fi
+export PYTHONPATH="${JOCHI_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+exec "${PYTHON}" -B -m jochi.runner "$@"

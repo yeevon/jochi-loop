@@ -6,10 +6,10 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from ralph import runner as ralph
+from jochi import runner as jochi
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TOOLS_RALPH = REPO_ROOT / 'tools/ralph'
+TOOLS_JOCHI_LOOP = REPO_ROOT / 'tools/jochi-loop'
 
 STUB = '''#!{python}
 import json, os, subprocess, sys, time
@@ -322,7 +322,7 @@ class RepoHarness:
         out = []
         for call in self.calls():
             first_line = call['prompt'].splitlines()[0]
-            # "# Ralph pass · Step <step_id>"
+            # "# jochi-loop pass · Step <step_id>"
             out.append(first_line.split('Step ', 1)[1].strip())
         return out
 
@@ -341,7 +341,7 @@ class RepoHarness:
         if not options.get('resume') and 'params' not in options:
             options['params'] = list(self.default_params)
         options.setdefault('out', lambda _: None)
-        return ralph.Runner(self.root, **options)
+        return jochi.Runner(self.root, **options)
 
     def assert_runner_commits(self, state=None, *, base=None, manual_subjects=()):
         st = state or self.state()
@@ -362,7 +362,7 @@ class RepoHarness:
                 f"Expected {st['passes']} runner commit(s) on {st['branch']} from {ref_base[:12]}, "
                 f'got {len(remaining)}: {subjects}'
             )
-        prefix = f"ralph {st['run_id']} "
+        prefix = f"jochi {st['run_id']} "
         for subj in remaining:
             if not subj.startswith(prefix):
                 raise AssertionError(f"Non-runner commit detected on {st['branch']}: {subj!r}")
@@ -379,18 +379,18 @@ class RepoHarness:
         return state
 
     def cli(self, *args, manual_subjects=()):
-        """Run tools/ralph in the target repo; audit the run's commits whenever a run happened."""
+        """Run tools/jochi-loop in the target repo; audit the run's commits whenever a run happened."""
         starts_run = '--dry-run' not in args and '--resume' not in args
         pre_start_head = self.git('rev-parse', 'HEAD').strip()
-        prior_state = self.state() if (self.root / '.ralph/state.json').is_file() else None
+        prior_state = self.state() if (self.root / '.jochi/state.json').is_file() else None
         result = subprocess.run(
-            ['bash', str(TOOLS_RALPH), *args],
+            ['bash', str(TOOLS_JOCHI_LOOP), *args],
             cwd=self.root,
             env=dict(os.environ, **self.env()),
             capture_output=True,
             text=True,
         )
-        if '--dry-run' not in args and (self.root / '.ralph/state.json').is_file():
+        if '--dry-run' not in args and (self.root / '.jochi/state.json').is_file():
             state = self.state()
             if starts_run and state != prior_state:
                 self.run_bases[state['run_id']] = pre_start_head
@@ -402,7 +402,7 @@ class RepoHarness:
             return self.runner(**options).dry_run()
 
     def state(self):
-        return json.loads((self.root / '.ralph/state.json').read_text(encoding='utf-8'))
+        return json.loads((self.root / '.jochi/state.json').read_text(encoding='utf-8'))
 
     def subjects(self):
         return self.git('log', '--format=%s').splitlines()

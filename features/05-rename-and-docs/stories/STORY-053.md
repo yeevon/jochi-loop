@@ -1,6 +1,6 @@
 # STORY-053 · Rename runtime names and skills
 
-**Proposed** · Depends on: [STORY-052](STORY-052.md) · [Feature 05](../FEATURE.md)
+**Implemented** · Depends on: [STORY-052](STORY-052.md) · [Feature 05](../FEATURE.md)
 
 Change every name a user or agent sees at run time, and the skills, to match the naming table in [Feature 05](../FEATURE.md).
 

@@ -2,6 +2,7 @@
   "checks": [
     "tests.test_workflow",
     "tests.test_agents",
+    "tests.test_setup_skill",
     "tests.test_runner",
     "tests.test_dag",
     "tests.test_guards",

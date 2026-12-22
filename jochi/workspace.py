@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-from ralph.workflow import Stop, has_wildcard, load_json, matches_any, writes_may_overlap
+from jochi.workflow import Stop, has_wildcard, load_json, matches_any, writes_may_overlap
 
 _RUN_NUM = re.compile(r'^run-(\d+)$')
 IGNORED_NOTICE_LIMIT = 10
@@ -87,7 +87,7 @@ def revert_paths(workdir, paths):
 
 
 def next_run_id(workdir, runs_dir):
-    """Smallest unused `run-NNN`, considering both run directories and `ralph/run-*` branches."""
+    """Smallest unused `run-NNN`, considering both run directories and `jochi/run-*` branches."""
     used = set()
     runs_path = Path(workdir) / runs_dir
     if runs_path.is_dir():
@@ -95,9 +95,9 @@ def next_run_id(workdir, runs_dir):
             match = _RUN_NUM.match(entry.name)
             if match:
                 used.add(int(match.group(1)))
-    branches = git(workdir, 'branch', '--list', 'ralph/run-*', '--format=%(refname:short)', check=False)
+    branches = git(workdir, 'branch', '--list', 'jochi/run-*', '--format=%(refname:short)', check=False)
     for line in branches.splitlines():
-        match = _RUN_NUM.match(line.strip().removeprefix('ralph/'))
+        match = _RUN_NUM.match(line.strip().removeprefix('jochi/'))
         if match:
             used.add(int(match.group(1)))
     return f'run-{max(used, default=0) + 1:03d}'
@@ -178,7 +178,7 @@ def inspect_blocker(workdir, step_id):
 
 def create_copy(root, base, run_id, step_id):
     """Add a detached git worktree of `base` under the system temp dir; return its path."""
-    path = Path(tempfile.mkdtemp(prefix=f'ralph-{run_id}-{step_id}-'))
+    path = Path(tempfile.mkdtemp(prefix=f'jochi-{run_id}-{step_id}-'))
     try:
         git(root, 'worktree', 'add', '--detach', str(path), base)
     except BaseException:
@@ -203,14 +203,14 @@ def _registered_worktrees(root):
 
 
 def prune_copies(root):
-    """Remove registered `ralph-*` temp worktrees left behind by a killed runner.
+    """Remove registered `jochi-*` temp worktrees left behind by a killed runner.
 
     Only the runner's own copies are touched: a bare `git worktree prune` would also drop the
     registration of any user worktree whose directory is merely unmounted or moved.
     """
     temp_dir = Path(tempfile.gettempdir()).resolve()
     for path in _registered_worktrees(root):
-        if path.name.startswith('ralph-') and path.parent.resolve() == temp_dir:
+        if path.name.startswith('jochi-') and path.parent.resolve() == temp_dir:
             remove_copy(root, path)
 
 

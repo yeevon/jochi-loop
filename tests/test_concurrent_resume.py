@@ -8,9 +8,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from ralph import runner as ralph
-from ralph import state as state_store
-from tests.harness import TOOLS_RALPH, diamond_workflow
+from jochi import runner as jochi
+from jochi import state as state_store
+from tests.harness import TOOLS_JOCHI_LOOP, diamond_workflow
 from tests.test_concurrent import REVIEW, ROSTER, ConcurrentCase, finding, part
 
 
@@ -124,9 +124,9 @@ class ConcurrencyChangeOnResumeTests(ConcurrentCase):
         state = h.run(max_workers=1, limit=1)
         self.assertEqual(state['stop_reason'], 'limit')
         with patch.dict(os.environ, h.env()):
-            with self.assertRaisesRegex(ralph.Stop, r"'step_a' and 'step_b'.*may overlap"):
+            with self.assertRaisesRegex(jochi.Stop, r"'step_a' and 'step_b'.*may overlap"):
                 h.runner(resume=True, max_workers=2).start()
-            self.assertEqual(h.git('rev-parse', '--abbrev-ref', 'HEAD').strip(), 'ralph/run-001')
+            self.assertEqual(h.git('rev-parse', '--abbrev-ref', 'HEAD').strip(), 'jochi/run-001')
             h.runner(resume=True, max_workers=1).start()
 
 
@@ -134,7 +134,7 @@ class KilledRunnerTests(ConcurrentCase):
     def spawn(self, h, *args):
         env = dict(os.environ, **h.env(), TMPDIR=str(self.copy_dir))
         return subprocess.Popen(
-            ['bash', str(TOOLS_RALPH), '--param', 'topic=lantern', '--max-workers', '2', '--limit', '10', *args],
+            ['bash', str(TOOLS_JOCHI_LOOP), '--param', 'topic=lantern', '--max-workers', '2', '--limit', '10', *args],
             cwd=h.root, env=env, start_new_session=True,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -178,7 +178,7 @@ class KilledRunnerTests(ConcurrentCase):
 
     def registered_copies(self, h):
         listed = h.git('worktree', 'list', '--porcelain')
-        return [l for l in listed.splitlines() if l.startswith('worktree ') and 'ralph-' in l]
+        return [l for l in listed.splitlines() if l.startswith('worktree ') and 'jochi-' in l]
 
     def test_kill_between_member_commits_loses_only_the_uncommitted_results(self):
         h = self.harness(
@@ -199,7 +199,7 @@ class KilledRunnerTests(ConcurrentCase):
         )
         state = h.state()
         self.assertEqual(state['passes'], 2)
-        self.assertEqual(state['passes'], sum(1 for s in h.subjects() if s.startswith('ralph run-001 ')))
+        self.assertEqual(state['passes'], sum(1 for s in h.subjects() if s.startswith('jochi run-001 ')))
         self.assertEqual(self.step(state, 'step_a')['status'], 'passed')
         self.assertNotEqual(self.step(state, 'step_b')['status'], 'passed')
         self.assertEqual(self.step(state, 'step_b')['attempt_history'], [])

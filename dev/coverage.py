@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Maintainer-only line coverage for ralph/*.py using the stdlib `trace` module.
+"""Maintainer-only line coverage for jochi/*.py using the stdlib `trace` module.
 
 Usage:
     python3 -B dev/coverage.py                  # report
     python3 -B dev/coverage.py --save PATH      # report and write JSON baseline
     python3 -B dev/coverage.py --compare PATH   # report; exit 1 on any regression (see compare())
 
-Code run in subprocesses (for example main() via tools/ralph) is not traced and
+Code run in subprocesses (for example main() via tools/jochi-loop) is not traced and
 appears uncovered.
 """
 import argparse
@@ -45,11 +45,11 @@ def measure():
             executed_by_file.setdefault(str(Path(filename).resolve()), set()).add(lineno)
 
     report = {}
-    for path in sorted((ROOT / "ralph").glob("*.py")):
+    for path in sorted((ROOT / "jochi").glob("*.py")):
         # Private helper, but it is the same executable-line set `trace --missing` uses.
         executable = {n for n in trace._find_executable_linenos(str(path)) if n}
         executed = executed_by_file.get(str(path), set()) & executable
-        report[f"ralph/{path.name}"] = {
+        report[f"jochi/{path.name}"] = {
             "executed": sorted(executed),
             "missing": sorted(executable - executed),
         }
@@ -82,7 +82,7 @@ def print_report(report):
         print(f"{name}: {len(entry['executed'])}/{total} lines, {percent(entry):.1f}%")
         if entry["missing"]:
             print(f"  never executed: {ranges(entry['missing'])}")
-    print("\nNote: code run in subprocesses (for example main() via tools/ralph) is not "
+    print("\nNote: code run in subprocesses (for example main() via tools/jochi-loop) is not "
           "traced and appears uncovered.")
 
 

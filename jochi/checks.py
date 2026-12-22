@@ -8,7 +8,7 @@ import hashlib
 import json
 import subprocess
 
-from ralph.workflow import loads_json
+from jochi.workflow import loads_json
 
 
 def failure_id(findings):

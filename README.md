@@ -2,23 +2,51 @@
 
 A generic, agent-agnostic workflow runner. You describe work as a DAG of steps in `workflow.json`; the runner starts one fresh agent session per pass, then decides whether to retry, advance, retrigger an upstream step, or stop based only on an **external check command**. The agent's own claim of success never counts.
 
-The runner knows nothing about your domain. Its entire contract with a target repository is `workflow.json`, the agent configuration, and the check commands you write. Run state lives in the target repository under `.ralph/`, committed on a `ralph/<run_id>` branch; `jochi-loop` itself stores no runtime state. (The package and CLI keep the name `ralph`.)
+The runner knows nothing about your domain. Its entire contract with a target repository is `workflow.json`, the agent configuration, and the check commands you write. Run state lives in the target repository under `.jochi/`, committed on a `jochi/<run_id>` branch; `jochi-loop` itself stores no runtime state.
+
+**Origin.** jochi-loop started as an external Ralph loop: a fresh agent session per pass, with an external check deciding whether to continue. It adds a DAG of steps, retriggering of an upstream step from a downstream check, cross-agent resume, and concurrent steps in isolated working copies.
 
 ## Quick start
 
-From inside a target git repository with a clean working tree:
+**Prerequisites:** git, Python 3 (standard library only; verified on 3.14), and an agent CLI on your `PATH`. Run `tools/jochi-loop --dry-run` to see which agent is the default (see [`agents.json`](#agentsjson)).
+
+### Try the example
 
 ```bash
-path/to/jochi-loop/tools/ralph --param item=lantern --dry-run   # validate and preview
-path/to/jochi-loop/tools/ralph --param item=lantern             # run
-path/to/jochi-loop/tools/ralph --resume                         # continue a stopped run
+mkdir /tmp/jochi-try && cp -r path/to/jochi-loop/examples/diamond/. /tmp/jochi-try/
+cd /tmp/jochi-try && git init && git add -A && git commit -m 'Start from the diamond example'
+path/to/jochi-loop/tools/jochi-loop --param topic=lantern --dry-run   # validate and preview
+path/to/jochi-loop/tools/jochi-loop --param topic=lantern             # run (spends agent quota)
+cat .jochi/progress.md                                                # one line per pass
 ```
 
-Bundled examples to copy from: `examples/two-step/` (linear) and `examples/diamond/` (one root, two parallel specialists, one reviewer that can retrigger either).
+`examples/diamond/` has one root step, two parallel specialists, and one reviewer that can send work back to either. `examples/two-step/` is a linear example that takes `--param item=...`.
+
+### Set it up in your project
+
+- By hand: write `workflow.json`, prompts, and check scripts as described in [`workflow.json`](#workflowjson) and [Check commands](#check-commands-and-the-findings-contract), commit them, then `tools/jochi-loop --dry-run` and run.
+- With your agent: ask it to "set up jochi-loop in this project, following `skills/jochi-setup/SKILL.md`" from this checkout. It writes the files, runs `--dry-run` until clean, commits, and gives you the run command without starting a run.
+
+To continue a stopped run: `tools/jochi-loop --resume`.
+
+## Stop reasons and what to do
+
+The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, except `complete`, which exits `0`.
+
+| Stop reason | Meaning | To continue |
+| --- | --- | --- |
+| `complete` | Every step passed its check. | Nothing. Merge or inspect branch `jochi/<run_id>`. |
+| `limit` | The pass limit for this invocation was reached. | `--resume --limit N` with a higher `N`. |
+| `repeated <id>` | The same failure (owner and check, or owner and reason) came back. | Fix the cause (prompt, check, or output), commit it, then `--resume`. Failure memory resets. |
+| `blocked` | An agent wrote a valid `blocked.json`. | Resolve what it names, remove `blocked.json`, commit, then `--resume`. |
+| `checks modified` | An edit touched a protected path or `.jochi/**`; everything was reverted. | Fix the step so it does not need that path (or change `protected`), commit, then `--resume`. |
+| `check contract` | A check named an owner that is neither the active step nor its ancestor. | Fix the check script, commit, then `--resume`. |
+| `main tree modified` | With `--max-workers` above 1, something changed the main tree during a batch. | Inspect, fix the cause, then `--resume`. |
+| Leftover uncommitted files after a killed run | The runner was killed between a pass and its commit. | Discard the leftovers (`git status`, `git restore`, `git clean`), then `--resume`. A dirty tree is refused. |
 
 ## CLI
 
-`tools/ralph [options]` (runs `python3 -m ralph.runner` with this repository on `PYTHONPATH`).
+`tools/jochi-loop [options]` (runs `python3 -m jochi.runner` with this repository on `PYTHONPATH`).
 
 | Flag | Meaning |
 | --- | --- |
@@ -26,13 +54,13 @@ Bundled examples to copy from: `examples/two-step/` (linear) and `examples/diamo
 | `--param KEY=VALUE` | Named parameter; repeatable. Must match the workflow's `parameters`. |
 | `--agent NAME` | Agent from the agents config (default: its `default_agent`). |
 | `--agents PATH` | Agents config file (see precedence below). |
-| `--resume` | Resume the unfinished run saved in `.ralph/state.json`. |
+| `--resume` | Resume the unfinished run saved in `.jochi/state.json`. |
 | `--dry-run` | Validate everything and print the resolved plan; changes nothing. |
 | `--limit N` | Maximum passes for this invocation's run (default 20, minimum 1). |
 | `--max-workers N` | Run up to N ready steps at once, each in its own isolated working copy (default 1: one step at a time in the main tree). See [Concurrent steps](#concurrent-steps). |
 | `--timeout SECONDS` | Timeout for each agent session and each check command (default 3600). |
 
-Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `Ralph stopped: <reason>` to stderr.
+Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `jochi-loop stopped: <reason>` to stderr.
 
 A run refuses to start on a dirty working tree and refuses to start while an unfinished run exists (use `--resume`). `--resume` may be given a different `--agent`, which makes cross-agent handoff a normal operation; conflicting `--workflow` or `--param` values are rejected.
 
@@ -61,14 +89,14 @@ A run refuses to start on a dirty working tree and refuses to start while an unf
 ```
 
 - `parameters`: names you must supply with `--param`. `{name}` placeholders are substituted in `protected`, `writes`, `check`, and prompt files. Unknown placeholders are rejected before any pass runs.
-- `protected`: path globs the agent may never touch. `.ralph/**` is always protected.
+- `protected`: path globs the agent may never touch. `.jochi/**` is always protected.
 - `steps[].id`: unique step name. `prompt`: instructions file (relative to the repository root). `writes`: the only paths this step may change (plus a root `blocked.json`). `check`: a shell command run from the repository root after every pass.
 - `steps[].after` (optional): step IDs that must pass first. Omitting it everywhere gives a linear workflow in declared order. Steps run in topological order, ties broken by declaration order; one at a time by default, or concurrently with `--max-workers`. Cycles and unknown IDs are rejected.
 - Globs are segment-aware: `*` stays within one path segment, `**` crosses directories.
 
 ### Enforcement after every pass
 
-Edits outside the step's `writes` are reverted and reported as a `paths` finding; the pass fails. Any edit to a protected path reverts everything and halts the run (`checks modified`). The runner then makes exactly one commit per pass with the subject `ralph <run_id> <step> pass <n> <outcome>`.
+Edits outside the step's `writes` are reverted and reported as a `paths` finding; the pass fails. Any edit to a protected path reverts everything and halts the run (`checks modified`). The runner then makes exactly one commit per pass with the subject `jochi <run_id> <step> pass <n> <outcome>`.
 
 ### Retriggering
 
@@ -85,7 +113,7 @@ With `--max-workers N` above 1, steps whose `after` dependencies have all passed
 - **Gitignored outputs.** A fresh working copy never contains ignored files, so with `--max-workers` above 1 a wildcard-free `writes` path that `.gitignore` ignores is refused before pass 0 (and in `--dry-run`), and ignored files left under a step's `writes` after its session are listed in a notice (`Not copied back ... (gitignored)`) but never copied back; the step's check decides whether an output is missing. This keeps build artifacts such as `__pycache__/` from stopping a run. Ignored files outside `writes` are discarded with the copy silently. A single-tree run still leaves ignored outputs in place and never commits them.
 - **Checks and commits stay serial.** Each step's `check` runs in the main tree after its outputs are copied back. The runner waits for the whole batch, then applies results one at a time in topological order, writing one commit per pass, so state, progress, and git never race and results do not depend on which agent finished first. Each dispatched session is its own pass, and a batch never exceeds the remaining pass limit.
 - **Outcomes that were not applied.** A member whose earlier sibling's check sent work back to a shared ancestor is committed with outcome `superseded` and its outputs are not copied back. After a halt (`checks modified`, `blocked`, `check contract`, `main tree modified`) the remaining members are committed as `discarded`. A `repeated` stop does not discard siblings. Otherwise the first stop reason wins, except that a halt replaces an earlier `repeated` stop (so a `blocked.json` written in the same batch is never resumed past). Both outcomes appear in `attempt_history`, and those steps run again on resume.
-- **Cleanup.** Working copies are removed after every batch, including on failure, timeout, error, and interrupt. Copies orphaned by a killed runner are pruned at the next start; only `ralph-*` copies are ever unregistered, never your own worktrees. A kill between two members' commits loses only the uncommitted results: the saved state matches the last commit, and as after any killed run, discard the leftover uncommitted files before `--resume` (the dirty-tree refusal applies).
+- **Cleanup.** Working copies are removed after every batch, including on failure, timeout, error, and interrupt. Copies orphaned by a killed runner are pruned at the next start; only `jochi-*` copies are ever unregistered, never your own worktrees. A kill between two members' commits loses only the uncommitted results: the saved state matches the last commit, and as after any killed run, discard the leftover uncommitted files before `--resume` (the dirty-tree refusal applies).
 
 ## Check commands and the findings contract
 
@@ -118,24 +146,26 @@ When input is missing or a decision needs a human, the agent writes `blocked.jso
 }
 ```
 
-Resolution order: `--agents PATH`, then `<repo>/agents.json`, then the bundled `ralph/agents.json`.
+Resolution order: `--agents PATH`, then `<repo>/agents.json`, then the bundled `jochi/agents.json`.
 
-Each agent has a non-empty `command` list (executable first) and an optional `cwd` (default `{workdir}`). Placeholders: `{workdir}` (the repository root), `{prompt}` (prompt text as an argument), `{prompt_file}` (a temporary file holding the prompt), `{message_file}` (a temporary file the agent may write its final message to). When neither `{prompt}` nor `{prompt_file}` is used, the prompt is sent on stdin. The final message (from `{message_file}`, else stdout, else stderr) is kept for the record only. The agent's exit code does not decide anything.
+The bundled agents are `codex`, `claude`, and `gemini`; the default is `codex`.
 
-## `.ralph/` layout
+Each agent has a non-empty `command` list (executable first) and an optional `cwd` (default `{workdir}`). Placeholders: `{workdir}` (the repository root, or the step's working copy when `--max-workers` is above 1), `{prompt}` (prompt text as an argument), `{prompt_file}` (a temporary file holding the prompt), `{message_file}` (a temporary file the agent may write its final message to). When neither `{prompt}` nor `{prompt_file}` is used, the prompt is sent on stdin. The final message (from `{message_file}`, else stdout, else stderr) is kept for the record only. The agent's exit code does not decide anything.
+
+## `.jochi/` layout
 
 ```
-.ralph/state.json                 run state (written atomically after every pass)
-.ralph/progress.md                one line per pass: time, agent, step, check exit, failure id, base commit
-.ralph/runs/<run_id>/pass-NN.md   the agent's final message for each pass
+.jochi/state.json                 run state (written atomically after every pass)
+.jochi/progress.md                one line per pass: time, agent, step, check exit, failure id, base commit
+.jochi/runs/<run_id>/pass-NN.md   the agent's final message for each pass
 ```
 
 ## Development
 
 ```bash
 python3 -B -m unittest discover -v   # tests
-python3 -B ralph/check.py            # same suite via the gate command
-python3 -O -B ralph/check.py         # again with assertions stripped
+python3 -B jochi/check.py            # same suite via the gate command
+python3 -O -B jochi/check.py         # again with assertions stripped
 python3 -B dev/coverage.py           # stdlib line coverage; --save/--compare for baselines
 ```
 
@@ -145,9 +175,9 @@ Modules (`workflow` is the base; `runner` is the top):
 
 | Module | Responsibility |
 | --- | --- |
-| `ralph/workflow.py` | Load, validate, and resolve `workflow.json`; parameters and globs |
-| `ralph/agents.py` | Load, validate, and render `agents.json` |
-| `ralph/workspace.py` | Git operations, change detection, path enforcement, working copies, blockers |
-| `ralph/checks.py` | Check execution, findings contract, failure ids |
-| `ralph/state.py` | `.ralph/` paths, persistence, scheduling, validation, pass transitions |
-| `ralph/runner.py` | `Runner` orchestration and the CLI |
+| `jochi/workflow.py` | Load, validate, and resolve `workflow.json`; parameters and globs |
+| `jochi/agents.py` | Load, validate, and render `agents.json` |
+| `jochi/workspace.py` | Git operations, change detection, path enforcement, working copies, blockers |
+| `jochi/checks.py` | Check execution, findings contract, failure ids |
+| `jochi/state.py` | `.jochi/` paths, persistence, scheduling, validation, pass transitions |
+| `jochi/runner.py` | `Runner` orchestration and the CLI |

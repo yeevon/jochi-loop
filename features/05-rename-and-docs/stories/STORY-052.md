@@ -1,6 +1,6 @@
 # STORY-052 · Rename the package and CLI
 
-**Proposed** · Depends on: None · [Feature 05](../FEATURE.md)
+**Implemented** · Depends on: None · [Feature 05](../FEATURE.md)
 
 Move the code to its new paths with no change in behavior: the package becomes `jochi/` and the CLI becomes `tools/jochi-loop`. Names that users or agents see at run time (state folder, branches, commit subjects, messages, skills) change in [STORY-053](STORY-053.md), not here.
 

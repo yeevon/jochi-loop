@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ralph import runner as ralph
-from ralph import workspace
+from jochi import runner as jochi
+from jochi import workspace
 from tests.harness import RepoHarness, diamond_workflow, two_step_workflow
 
 GOOD = [
@@ -41,17 +41,17 @@ class IsolationCase(unittest.TestCase):
         return RepoHarness(root, **options)
 
     def copy_dirs(self):
-        # Only `ralph-*` working copies count: a killed runner also leaves its own prompt temp dirs.
-        return sorted(p.name for p in self.copy_dir.iterdir() if p.name.startswith('ralph-'))
+        # Only `jochi-*` working copies count: a killed runner also leaves its own prompt temp dirs.
+        return sorted(p.name for p in self.copy_dir.iterdir() if p.name.startswith('jochi-'))
 
     def assert_no_copies(self, h):
         self.assertEqual(self.copy_dirs(), [])
         listed = h.git('worktree', 'list', '--porcelain')
         self.assertEqual([l for l in listed.splitlines() if l.startswith('worktree ')], [f'worktree {h.root}'])
 
-    def assert_main_tree_matches_base_except_ralph(self, h, state):
+    def assert_main_tree_matches_base_except_jochi(self, h, state):
         changed = h.git('diff', '--name-only', h.run_bases[state['run_id']], state['branch']).splitlines()
-        return [p for p in changed if not p.startswith('.ralph/')]
+        return [p for p in changed if not p.startswith('.jochi/')]
 
 
 class IsolatedRunTests(IsolationCase):
@@ -76,7 +76,7 @@ class IsolatedRunTests(IsolationCase):
             workdir = Path(call['args'][call['args'].index('-C') + 1])
             self.assertNotEqual(workdir, isolated.root)
             self.assertEqual(workdir.parent, self.copy_dir)
-            self.assertTrue(workdir.name.startswith('ralph-run-001-step'))
+            self.assertTrue(workdir.name.startswith('jochi-run-001-step'))
         for call in single.calls():
             self.assertEqual(Path(call['args'][call['args'].index('-C') + 1]), single.root)
         self.assert_no_copies(isolated)
@@ -106,7 +106,7 @@ class IsolatedRunTests(IsolationCase):
         self.assertEqual(state['stop_reason'], 'checks modified')
         self.assertEqual(state['steps']['step1']['attempt_history'][0]['outcome'], 'checks-modified')
         self.assertTrue(any('step step1' in line and 'checks/verify.py' in line for line in out))
-        self.assertEqual(self.assert_main_tree_matches_base_except_ralph(h, state), [])
+        self.assertEqual(self.assert_main_tree_matches_base_except_jochi(h, state), [])
         self.assertFalse((h.root / 'out').exists())
         self.assertEqual(h.git('status', '--porcelain'), '')
         self.assert_no_copies(h)
@@ -122,7 +122,7 @@ class IsolatedRunTests(IsolationCase):
         state = h.run(max_workers=2, out=out.append)
         self.assertEqual(state['stop_reason'], 'checks modified')
         self.assertTrue(any('Discarded commits made inside the working copy of step step1' in l for l in out))
-        self.assertEqual(self.assert_main_tree_matches_base_except_ralph(h, state), [])
+        self.assertEqual(self.assert_main_tree_matches_base_except_jochi(h, state), [])
         self.assertNotIn('agent', h.subjects())
         self.assert_no_copies(h)
 
@@ -155,7 +155,7 @@ class CopyCleanupTests(IsolationCase):
         for exc in (RuntimeError('boom'), KeyboardInterrupt()):
             with self.subTest(exc=type(exc).__name__):
                 h = self.harness(type(exc).__name__, actions=GOOD)
-                with patch.dict(os.environ, h.env()), patch.object(ralph.Runner, 'invoke', side_effect=exc):
+                with patch.dict(os.environ, h.env()), patch.object(jochi.Runner, 'invoke', side_effect=exc):
                     with self.assertRaises(type(exc)):
                         h.runner(max_workers=2).run()
                 self.assert_no_copies(h)
@@ -209,9 +209,9 @@ class IsolatedResumeAndExecutableTests(IsolationCase):
     def test_untracked_agent_executable_under_workdir_is_refused_only_when_isolating(self):
         h = self.harness()
         self.agents_with_workdir_executable(h, tracked=False)
-        with self.assertRaisesRegex(ralph.Stop, r"Agent 'local' executable bin/agent is not tracked at HEAD"):
+        with self.assertRaisesRegex(jochi.Stop, r"Agent 'local' executable bin/agent is not tracked at HEAD"):
             h.runner(max_workers=2).start()
-        self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+        self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
         h.runner(max_workers=1).start()
 
     def test_agent_executable_outside_the_repository_needs_no_tracking(self):
@@ -232,15 +232,15 @@ class IsolatedResumeAndExecutableTests(IsolationCase):
         h = self.harness()
         self.agents_with_workdir_executable(h, tracked=False)
         for options in ({'max_workers': 2},):
-            with self.assertRaisesRegex(ralph.Stop, 'executable bin/agent is not tracked at HEAD'):
+            with self.assertRaisesRegex(jochi.Stop, 'executable bin/agent is not tracked at HEAD'):
                 h.runner(**options).dry_run()
         self.assertIn('Max workers: 1', h.runner(max_workers=1).dry_run())
-        self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
-        self.assertFalse((h.root / '.ralph').exists())
+        self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
+        self.assertFalse((h.root / '.jochi').exists())
         self.assertEqual(h.git('status', '--porcelain'), '')
 
         self.assertEqual(h.run(max_workers=1, limit=1)['stop_reason'], 'limit')
-        with self.assertRaisesRegex(ralph.Stop, 'executable bin/agent is not tracked at HEAD'):
+        with self.assertRaisesRegex(jochi.Stop, 'executable bin/agent is not tracked at HEAD'):
             h.runner(resume=True, max_workers=2).dry_run()
         self.assertIn('Max workers: 1', h.runner(resume=True, max_workers=1).dry_run())
 
@@ -249,10 +249,10 @@ class IsolatedResumeAndExecutableTests(IsolationCase):
         h = self.harness(files={'.gitignore': 'out/lantern/roster.json\n'}, name='ignored', workflow=diamond_workflow())
         with patch.dict(os.environ, h.env()):
             for call in (lambda r: r.dry_run(), lambda r: r.run()):
-                with self.assertRaisesRegex(ralph.Stop, r"Step 'roster' writes 'out/lantern/roster.json'.*ignored files"):
+                with self.assertRaisesRegex(jochi.Stop, r"Step 'roster' writes 'out/lantern/roster.json'.*ignored files"):
                     call(h.runner(max_workers=2))
-            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
-            self.assertFalse((h.root / '.ralph').exists())
+            self.assertEqual(h.git('branch', '--list', 'jochi/*').strip(), '')
+            self.assertFalse((h.root / '.jochi').exists())
             self.assertIn('Max workers: 1', h.runner(max_workers=1).dry_run())
 
     def test_ignored_output_under_a_wildcard_is_reported_and_left_to_the_check(self):
@@ -305,7 +305,7 @@ class IsolatedResumeAndExecutableTests(IsolationCase):
         h = self.harness()
         self.agents_with_workdir_executable(h, tracked=True)
         h.runner(max_workers=2).start()
-        self.assertEqual(h.git('rev-parse', '--abbrev-ref', 'HEAD').strip(), 'ralph/run-001')
+        self.assertEqual(h.git('rev-parse', '--abbrev-ref', 'HEAD').strip(), 'jochi/run-001')
 
 
 if __name__ == '__main__':

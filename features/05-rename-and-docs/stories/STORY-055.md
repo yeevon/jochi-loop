@@ -1,6 +1,6 @@
 # STORY-055 · Refresh the README and maintainer docs
 
-**Proposed** · Depends on: [STORY-054](STORY-054.md) · [Feature 05](../FEATURE.md)
+**Implemented** · Depends on: [STORY-054](STORY-054.md) · [Feature 05](../FEATURE.md)
 
 Bring `README.md` and the feature index up to date with the new names, and make the first run quick for people. Point people who want their agent to do the setup at the setup guide.
 

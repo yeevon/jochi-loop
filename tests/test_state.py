@@ -1,13 +1,13 @@
-"""Direct unit tests for ralph.state: persistence, scheduling, validation, and resume preparation."""
+"""Direct unit tests for jochi.state: persistence, scheduling, validation, and resume preparation."""
 import copy
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from ralph import state as st
-from ralph.checks import failure_id as failure_id_of
-from ralph import workflow as wf
+from jochi import state as st
+from jochi.checks import failure_id as failure_id_of
+from jochi import workflow as wf
 from tests.harness import RepoHarness, diamond_workflow
 
 INVALID = f'Invalid state file {st.STATE}: '
@@ -20,7 +20,7 @@ def resolved_diamond(tmp, reverse_declared=False):
 
 def run_state(resolved, **overrides):
     state = st.new_run_state(
-        'run-001', 'workflow.json', {'topic': 'lantern'}, 'stdin_file', 'ralph/run-001', resolved['order']
+        'run-001', 'workflow.json', {'topic': 'lantern'}, 'stdin_file', 'jochi/run-001', resolved['order']
     )
     state['passes'] = 1
     state['steps']['roster']['status'] = 'passed'
@@ -31,7 +31,7 @@ def run_state(resolved, **overrides):
 
 class PersistenceTests(unittest.TestCase):
     def test_new_run_state_has_the_documented_shape(self):
-        state = st.new_run_state('run-002', 'wf.json', {'k': 'v'}, 'agent', 'ralph/run-002', ['a', 'b'])
+        state = st.new_run_state('run-002', 'wf.json', {'k': 'v'}, 'agent', 'jochi/run-002', ['a', 'b'])
         self.assertEqual(list(state), [
             'run_id', 'workflow', 'params', 'agent', 'branch', 'step_id',
             'steps', 'passes', 'stop_reason', 'finished',
@@ -53,13 +53,13 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(st.load_state(tmp), dict(state, passes=2))
             text = (Path(tmp) / st.STATE).read_text(encoding='utf-8')
             self.assertEqual(text, json.dumps(dict(state, passes=2), indent=2) + '\n')
-            self.assertEqual([p.name for p in (Path(tmp) / st.RALPH_DIR).iterdir()], ['state.json'])
+            self.assertEqual([p.name for p in (Path(tmp) / st.JOCHI_DIR).iterdir()], ['state.json'])
 
     def test_unreadable_state_raises_stop(self):
         for content in ('{nope', '{"a": 1, "a": 2}'):
             with self.subTest(content=content):
                 with tempfile.TemporaryDirectory() as tmp:
-                    (Path(tmp) / st.RALPH_DIR).mkdir()
+                    (Path(tmp) / st.JOCHI_DIR).mkdir()
                     (Path(tmp) / st.STATE).write_text(content, encoding='utf-8')
                     with self.assertRaisesRegex(wf.Stop, rf'^Unreadable state file {st.STATE}: '):
                         st.load_state(tmp)

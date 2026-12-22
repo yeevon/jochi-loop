@@ -1,6 +1,6 @@
 # STORY-054 · Add the agent setup guide
 
-**Proposed** · Depends on: [STORY-053](STORY-053.md) · [Feature 05](../FEATURE.md)
+**Implemented** · Depends on: [STORY-053](STORY-053.md) · [Feature 05](../FEATURE.md)
 
 Add `skills/jochi-setup/SKILL.md`, a product skill an agent follows when a user asks it to set up jochi-loop in their project. The README stays the guide for people. This one is a structured procedure with a check at every step.
 
