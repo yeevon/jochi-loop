@@ -3,7 +3,6 @@ import copy
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,45 +23,6 @@ def paths_finding(*paths):
     }
 
 
-class ChangedPathsTests(unittest.TestCase):
-    def repo(self, tmp):
-        root = Path(tmp)
-        subprocess.run(['git', '-C', str(root), 'init', '-q'], check=True)
-        for key, value in (('user.name', 'test'), ('user.email', 'test@example.invalid')):
-            subprocess.run(['git', '-C', str(root), 'config', key, value], check=True)
-        (root / 'notes.txt').write_text(NOTES, encoding='utf-8')
-        subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True)
-        subprocess.run(['git', '-C', str(root), 'commit', '-q', '-m', 'initial'], check=True)
-        return root, ralph.Runner(root, out=lambda _: None)
-
-    def test_rename_reports_original_and_new_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, runner = self.repo(tmp)
-            subprocess.run(['git', '-C', str(root), 'mv', 'notes.txt', 'moved.txt'], check=True)
-            self.assertEqual(runner.changed(), ['moved.txt', 'notes.txt'])
-
-    def test_copy_entry_reports_new_path_and_modified_source_once(self):
-        # Pinned: git only reports a copy (C) when the source is also modified, so the source
-        # shows up through its own entry and the copy's original-path field is skipped.
-        with tempfile.TemporaryDirectory() as tmp:
-            root, runner = self.repo(tmp)
-            subprocess.run(['git', '-C', str(root), 'config', 'status.renames', 'copies'], check=True)
-            (root / 'copy.txt').write_text(NOTES, encoding='utf-8')
-            (root / 'notes.txt').write_text(NOTES + 'extra\n', encoding='utf-8')
-            subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True)
-            porcelain = runner.git('status', '--porcelain=v1')
-            self.assertIn('C  notes.txt -> copy.txt', porcelain)
-            self.assertEqual(runner.changed(), ['copy.txt', 'notes.txt'])
-
-    def test_clean_tree_reports_nothing_and_untracked_files_are_listed_individually(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, runner = self.repo(tmp)
-            self.assertEqual(runner.changed(), [])
-            (root / 'dir/deep').mkdir(parents=True)
-            (root / 'dir/deep/a.txt').write_text('a', encoding='utf-8')
-            self.assertEqual(runner.changed(), ['dir/deep/a.txt'])
-
-
 class PathEnforcementCharacterizationTests(unittest.TestCase):
     def assertClean(self, h):
         self.assertEqual(h.git('status', '--porcelain', '-uall'), '')
@@ -78,6 +38,22 @@ class PathEnforcementCharacterizationTests(unittest.TestCase):
             self.assertEqual((h.root / 'checks/verify.py').read_text(encoding='utf-8'), CHECK_SCRIPT)
             self.assertFalse((h.root / 'out/alpha/x.json').exists())
             self.assertClean(h)
+
+    def test_copy_entry_is_reported_through_its_modified_source(self):
+        # Pinned: git only reports a copy (C) when the source is also modified, so the source is
+        # restored and reported via its own entry while the copy's original-path field is skipped.
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, files={'notes.txt': NOTES}, actions=[
+                {
+                    'write': {'notes.txt': NOTES + 'extra\n', 'out/alpha/copy.json': NOTES, **OK_ONE},
+                    'git': [['add', '-A']],
+                },
+            ])
+            h.git('config', 'status.renames', 'copies')
+            state = h.run(limit=1)
+            self.assertEqual(state['steps']['step1']['findings'], [paths_finding('notes.txt')])
+            self.assertEqual((h.root / 'notes.txt').read_text(encoding='utf-8'), NOTES)
+            self.assertTrue((h.root / 'out/alpha/copy.json').is_file())
 
     def test_rename_within_writes_is_not_a_finding(self):
         with tempfile.TemporaryDirectory() as tmp:
