@@ -132,4 +132,4 @@ A check may write files, such as a receipt or a baseline. Only the runner's own 
 
 ## 7. Hand-off
 
-Give the user the exact command, for example `<checkout>/tools/jochi-loop --param module=parser`, preceded by the commit command from step 7 if you could not commit, and stop. Never start a real run without the user's go-ahead, because each pass spends their agent quota.
+Give the user the exact command, for example `<checkout>/tools/jochi-loop --param module=parser`, preceded by the commit command from step 7 if you could not commit, and stop. Tell them how to stop it: Ctrl-C, closing the terminal, or `<checkout>/tools/jochi-loop --stop` from another terminal; each cancels the running pass, and `--resume` continues. Other ways of killing the run are not supported. Never start a real run without the user's go-ahead, because each pass spends their agent quota.

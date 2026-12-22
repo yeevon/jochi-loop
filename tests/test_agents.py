@@ -252,10 +252,11 @@ class ModuleBoundaryTests(unittest.TestCase):
     ALLOWED = {
         'workflow': set(),
         'agents': {'workflow'},
+        'processes': set(),
         'workspace': {'workflow'},
-        'checks': {'workflow'},
+        'checks': {'workflow', 'processes'},
         'state': {'workflow', 'checks'},
-        'runner': {'workflow', 'agents', 'workspace', 'checks', 'state'},
+        'runner': {'workflow', 'agents', 'workspace', 'checks', 'state', 'processes'},
     }
 
     def test_internal_imports_follow_the_layered_graph(self):

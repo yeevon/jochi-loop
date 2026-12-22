@@ -29,6 +29,12 @@ cat .jochi/progress.md                                                # one line
 
 To continue a stopped run: `tools/jochi-loop --resume`.
 
+### Stopping a run
+
+Stop a run with **Ctrl-C** in its terminal, by **closing that terminal**, or with **`tools/jochi-loop --stop`** from another terminal in the same repository. All three cancel the running pass: the agent session and the check are killed along with everything they started, the tree goes back to the last recorded pass (the pass is not counted and not committed), and the run ends as `stopped`. `tools/jochi-loop --resume` reruns the cancelled step. A new run stopped before its first pass leaves no branch behind.
+
+These are the only supported ways to stop a run. Killing the runner any other way (`kill`, a task manager) can leave uncommitted files; see the last row of the table below. To keep a long run going after you close its window, start it inside `tmux` or `screen`.
+
 ## Stop reasons and what to do
 
 The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, except `complete`, which exits `0`.
@@ -37,12 +43,13 @@ The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, excep
 | --- | --- | --- |
 | `complete` | Every step passed its check. | Nothing. Merge or inspect branch `jochi/<run_id>`. |
 | `limit` | The pass limit for this invocation was reached. | `--resume --limit N` with a higher `N`. |
+| `stopped` | Ctrl-C, a closed terminal, or `--stop` cancelled the running pass. | `--resume`. |
 | `repeated <id>` | The same failure (owner and check, or owner and reason) came back. | Fix the cause (prompt, check, or output), commit it, then `--resume`. Failure memory resets. |
 | `blocked` | An agent wrote a valid `blocked.json`. | Resolve what it names, remove `blocked.json`, commit, then `--resume`. |
 | `checks modified` | An edit touched a protected path or `.jochi/**`; everything was reverted. | Fix the step so it does not need that path (or change `protected`), commit, then `--resume`. |
 | `check contract` | A check named a step id that is neither the active step nor one of its ancestors (a sibling or downstream step), or an owner with whitespace inside it. | Fix the check script, commit, then `--resume`. |
 | `main tree modified` | With `--max-workers` above 1, something changed the main tree during a batch. | Inspect, fix the cause, then `--resume`. |
-| Leftover uncommitted files after a killed run | The runner was killed between a pass and its commit. | Discard the leftovers (`git status`, `git restore`, `git clean`), then `--resume`. A dirty tree is refused. |
+| Leftover uncommitted files after a killed run | The runner was killed some other way than Ctrl-C, closing its terminal, or `--stop`. | Discard the leftovers (`git status`, `git restore`, `git clean`), then `--resume`. A dirty tree is refused. |
 
 ## CLI
 
@@ -58,10 +65,11 @@ The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, excep
 | `--dry-run` | Validate everything and print the resolved plan; changes nothing. |
 | `--limit N` | Maximum passes for this invocation's run (default 20, minimum 1). |
 | `--max-workers N` | Run up to N ready steps at once, each in its own isolated working copy (default 1: one step at a time in the main tree). See [Concurrent steps](#concurrent-steps). |
-| `--timeout SECONDS` | Timeout for each agent session and each check command (default 3600). |
+| `--timeout SECONDS` | Timeout for each agent session and each check command (default 3600). A timeout kills the session or check together with everything it started. |
+| `--stop` | Stop the run in this repository from another terminal; its running pass is cancelled. See [Stopping a run](#stopping-a-run). |
 | `--run-check COMMAND` | For agents, not people: run a step's check command at the repository root, pass its output and exit code through, then undo every file it wrote. The pass prompt shows each check in this form. See [Check commands](#check-commands-and-the-findings-contract). |
 
-Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `jochi-loop stopped: <reason>` to stderr.
+Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, stop request, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `jochi-loop stopped: <reason>` to stderr.
 
 A run refuses to start on a dirty working tree and refuses to start while an unfinished run exists (use `--resume`). `--resume` may be given a different `--agent`, which makes cross-agent handoff a normal operation; conflicting `--workflow` or `--param` values are rejected.
 

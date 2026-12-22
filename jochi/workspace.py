@@ -18,7 +18,10 @@ IGNORED_NOTICE_LIMIT = 10
 
 
 def git(workdir, *args, check=True):
-    result = subprocess.run(['git', '-C', str(workdir), *args], capture_output=True, text=True)
+    # A new session keeps Ctrl-C and a terminal hangup, meant for the runner, from killing git mid-commit.
+    result = subprocess.run(
+        ['git', '-C', str(workdir), *args], capture_output=True, text=True, start_new_session=True,
+    )
     if check and result.returncode:
         raise Stop('git failed: ' + ' '.join(args) + ' ' + result.stderr.strip())
     return result.stdout
@@ -134,6 +137,12 @@ def run_without_trace(workdir, command):
         revert_paths(root, [path for path in changed_paths(root) if path not in before])
         for path, saved in before.items():
             _restore_snapshot(root, path, saved)
+
+
+def stop_request_path(workdir):
+    """Where `--stop` asks the run in this repository to stop: inside the git directory, never in the tree."""
+    root = Path(git(workdir, 'rev-parse', '--show-toplevel').strip())
+    return root / git(root, 'rev-parse', '--git-path', 'jochi-stop').strip()
 
 
 def next_run_id(workdir, runs_dir):

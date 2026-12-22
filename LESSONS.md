@@ -44,6 +44,12 @@ Path enforcement cannot tell who wrote a file during a session. Every command th
 
 Fuzzy matching (ignoring case, collapsing whitespace) tries to guess what a check meant, and every guess needs its own tiebreak. A rule an author can read in one line works better: trim the ends, reject whitespace inside, match exactly. Everything else about a name is the author's choice. This is L-04 applied to syntax.
 
+### L-07 · Own the ways a run stops instead of defending against every way it can be killed
+
+**Source:** [F-16](features/live-test-observations/F-16.md), [F-17](features/live-test-observations/F-17.md) · 2026-12-22
+
+Handling every signal in every helper grows into hardening against deliberate misuse, which never ends. What matters is that jochi stops its own children completely and that the ways people really stop a program (Ctrl-C, closing the window, a stop command) end cleanly. Anything else is declared unsupported.
+
 ## Fix approaches
 
 One entry per observation that has been worked on: the options considered, the one chosen, and why the others were rejected.
@@ -114,6 +120,19 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 | Refuse to run on a dirty tree | Rejected | The runner already does. The bug happens mid-pass, when the tree is dirty by design. |
 | Ask target repos to avoid unusual file names, or set `core.quotepath=false` | Rejected | A rule for authors (L-04), and `core.quotepath=false` still quotes names with quotes, backslashes or control characters. |
 
+### F-16, F-17 · A killed check leaves its writes; `--timeout` does not bound `--run-check`
+
+**Status:** Fixed in [STORY-060](features/live-test-observations/stories/STORY-060.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| jochi owns stopping: process-group kills, plus Ctrl-C, a closed terminal and `--stop` cancelling the running pass (D-06) | Chosen | Fixes the real cause (the runner killed only the agent, leaving its children writing) and gives users clean, documented ways to stop. |
+| Handle SIGTERM and SIGINT in `--run-check` so it restores before exiting | Rejected | Defends one helper against one kind of kill; the agent's other children still outlive it. |
+| Give `--run-check` its own timeout through an environment variable | Rejected | An equal limit expires with the pass anyway; a shorter one needs a new setting (L-04). The process group already bounds it. |
+| Let a stopped pass finish first | Rejected | A closed terminal cannot wait up to `--timeout`; one behavior for all three ways keeps the rule simple. |
+
+Remaining risk: `kill`, SIGTERM or SIGKILL sent to the runner can still leave uncommitted files; this is documented as unsupported, with the cleanup steps.
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -125,6 +144,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-03](#d-03--jochi-owns-the-owner-rule) · jochi owns the owner rule | F-01 | Accepted |
 | [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · Checks may write; only the runner's check run counts | F-04 | Accepted |
 | [D-05](#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) · Owner names are trimmed, exact, and have no inner whitespace | F-12, F-13, F-14 | Accepted |
+| [D-06](#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) · jochi owns stopping: Ctrl-C, a closed terminal, or `--stop` | F-16, F-17 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -203,3 +223,22 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 - A label that was padded before now hashes without the padding, so its failure id changes once. Unpadded labels and unlabeled findings keep their ids.
 - The `check contract` message lists the allowed step ids and the whitespace rule.
 - A case mismatch still becomes a label, by design.
+
+### D-06 · jochi owns stopping: Ctrl-C, a closed terminal, or `--stop`
+
+**Status:** Accepted · **Issues:** [F-16](features/live-test-observations/F-16.md), [F-17](features/live-test-observations/F-17.md) · Based on L-04, L-07
+
+**Context:** Testing F-04 showed that a killed `--run-check` leaves its writes and that `--timeout` does not reach it. The underlying cause was the runner itself: on a pass timeout it killed only the agent process, so anything the agent had started kept running while the runner checked and committed. A closed terminal or Ctrl-C left the same mess plus an uncommitted tree.
+
+**Decision:**
+- Agent sessions and checks run in their own process group, and the runner kills the whole group when the command exits, times out, or the run is stopped.
+- A run stops in exactly three supported ways: Ctrl-C, closing its terminal, or `tools/jochi-loop --stop`. Each cancels the running pass: the tree goes back to the last recorded pass, the pass is not counted or committed, and `--resume` reruns the step.
+- Any other way of killing the runner is unsupported and documented as such. jochi does not handle other signals.
+
+**Consequences:**
+- New stop reason `stopped` (exit 1), never saved: the saved state stays at the last recorded pass.
+- The commit audit still holds (one commit per counted pass).
+- Timeouts keep their behavior apart from the group kill.
+- `--run-check` needs no signal handling and no timeout of its own.
+- Process groups need a POSIX system, which jochi already assumes.
+

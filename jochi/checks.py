@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 
+from jochi import processes
 from jochi.workflow import loads_json
 
 
@@ -40,19 +41,21 @@ def has_whitespace(name):
     return any(ch.isspace() for ch in name)
 
 
-def run_check(workdir, step, *, timeout, step_ids, ancestors):
-    """Run the step's check in `workdir`; return (exit_code, findings). Exit code is authoritative."""
+def run_check(workdir, step, *, timeout, step_ids, ancestors, should_stop=lambda: False):
+    """Run the step's check in `workdir`; return (exit_code, findings). Exit code is authoritative.
+
+    Raises processes.Cancelled when `should_stop()` becomes true while the check runs.
+    """
     step_id = step['id']
     env = step_env(step_id, ancestors)
     try:
-        result = subprocess.run(
+        result = processes.run_group(
             step['check'],
             shell=True,
             cwd=workdir,
             env=env,
-            capture_output=True,
-            text=True,
             timeout=timeout,
+            should_stop=should_stop,
         )
     except subprocess.TimeoutExpired:
         return 1, [{

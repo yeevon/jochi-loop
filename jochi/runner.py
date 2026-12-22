@@ -2,17 +2,25 @@
 
 `Runner` wires the other modules together (workflow, agents, workspace, checks, state) and owns
 the CLI. It is the only module that prints, so the others can be tested without a run.
+
+A run is stopped by Ctrl-C, by closing its terminal, or by `--stop` from another terminal. All
+three cancel the running pass: its agent and check are killed with everything they started, the
+tree goes back to the last recorded pass, and `--resume` reruns the step. Other ways of killing
+the runner are not supported.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
-from jochi import checks, workspace
+from jochi import checks, processes, workspace
 from jochi import state as state_store
 from jochi.checks import failure_id  # re-exported: tests and callers import it from jochi.runner
 from jochi.state import PROGRESS, RUNS, STATE
@@ -66,6 +74,10 @@ class Runner:
         self.agent_name = None
         self.agent_entry = None
         self.state = None
+        self.stop_event = threading.Event()
+        self.stop_file = None
+        self.start_ref = None
+        self.recorded_head = None
 
     # State and workflow configuration
 
@@ -219,13 +231,12 @@ class Runner:
             uses_message_file = 'message_file' in cmd_placeholders
             run_kwargs = {'stdin': subprocess.DEVNULL} if uses_prompt_arg else {'input': text}
             try:
-                result = subprocess.run(
+                result = processes.run_group(
                     command,
                     **run_kwargs,
-                    text=True,
                     cwd=cwd,
                     timeout=self.timeout,
-                    capture_output=True,
+                    should_stop=self.stop_requested,
                     env=checks.step_env(step_id, self.workflow['ancestors'][step_id]),
                 )
             except FileNotFoundError as exc:
@@ -238,8 +249,6 @@ class Runner:
                 if uses_message_file:
                     return (message_path.read_text(encoding='utf-8') if message_path.is_file() else ''), True
                 out = exc.stdout
-                if isinstance(out, bytes):
-                    out = out.decode('utf-8', errors='replace')
                 return (out if (out and out.strip()) else ''), True
 
             if uses_message_file:
@@ -299,6 +308,7 @@ class Runner:
             state['finished'] = True
             return
         base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+        self.recorded_head = base
         members = [(step_id, state['passes'] + offset) for offset, step_id in enumerate(batch, start=1)]
         if self.max_workers == 1:
             self.single_tree_pass(*members[0], base)
@@ -423,6 +433,7 @@ class Runner:
             check_rc, check_findings = checks.run_check(
                 self.root, step, timeout=self.timeout,
                 step_ids=self.workflow['steps_by_id'], ancestors=self.workflow['ancestors'][step_id],
+                should_stop=self.stop_requested,
             )
             outcome, log_failure, notice = state_store.apply_check_result(
                 state, self.workflow, step_id, guard_findings, check_findings
@@ -466,6 +477,56 @@ class Runner:
             state['finished'] = True
         state_store.save_state(self.root, state)
         workspace.commit_pass(self.root, f"jochi {state['run_id']} {step_id} pass {passes} {outcome}")
+        self.recorded_head = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+
+    # Stopping
+
+    def stop_requested(self):
+        """True once Ctrl-C, a terminal hangup, or `--stop` asked this run to stop. Safe from worker threads."""
+        if not self.stop_event.is_set() and self.stop_file is not None and self.stop_file.exists():
+            self.stop_event.set()
+        return self.stop_event.is_set()
+
+    @contextlib.contextmanager
+    def stop_signals(self):
+        """Turn Ctrl-C and a terminal hangup into a stop request for the duration of the run."""
+        if threading.current_thread() is not threading.main_thread():
+            yield  # signal handlers can only be set from the main thread; `--stop` still works
+            return
+        previous = {sig: signal.signal(sig, lambda signum, frame: self.stop_event.set())
+                    for sig in (signal.SIGINT, signal.SIGHUP)}
+        try:
+            yield
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+    def cancel_pass(self):
+        """Put the tree back to the last recorded pass and end the run as `stopped`.
+
+        The saved state is left at the last recorded pass, so `--resume` reruns the cancelled step
+        and the branch keeps exactly one commit per counted pass. A new run stopped before its first
+        pass leaves no branch behind.
+        """
+        state = self.state
+        target = self.recorded_head or workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+        head = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+        branch = workspace.git(self.root, 'symbolic-ref', '--short', '-q', 'HEAD', check=False).strip()
+        if head != target or branch != state['branch']:
+            workspace.git(self.root, 'switch', '-q', '-f', state['branch'])
+            workspace.git(self.root, 'reset', '-q', '--hard', target)
+        workspace.revert_paths(self.root, workspace.changed_paths(self.root))
+        self.stop_file.unlink(missing_ok=True)
+        saved = state_store.load_state(self.root)
+        if saved is None or saved.get('run_id') != state['run_id']:
+            workspace.git(self.root, 'switch', '-q', *self.start_ref)
+            workspace.git(self.root, 'branch', '-q', '-D', state['branch'])
+            state['passes'] = 0
+            state['step_id'] = None
+        else:
+            self.state = state = saved
+        state['stop_reason'] = 'stopped'
+        state['finished'] = True
 
     # Run and dry-run
 
@@ -493,6 +554,11 @@ class Runner:
         """Prepare a fresh run on a new branch, or load and validate a resumed one."""
         if workspace.changed_paths(self.root):
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
+        # A request left over from a run that had already ended must not stop this one.
+        self.stop_file = workspace.stop_request_path(self.root)
+        self.stop_file.unlink(missing_ok=True)
+        start_branch = workspace.git(self.root, 'symbolic-ref', '--short', '-q', 'HEAD', check=False).strip()
+        self.start_ref = [start_branch] if start_branch else ['--detach', workspace.git(self.root, 'rev-parse', 'HEAD').strip()]
         # At any --max-workers: a killed concurrent run may be resumed single-tree.
         workspace.prune_copies(self.root)
         previous = state_store.load_state(self.root)
@@ -538,13 +604,22 @@ class Runner:
     def run(self):
         """Start (or resume) and run passes until stopped; return the final state."""
         self.start()
-        while not self.state['finished']:
-            self.one_pass()
+        with self.stop_signals():
+            while not self.state['finished']:
+                try:
+                    if self.stop_requested():
+                        raise processes.Cancelled()
+                    self.one_pass()
+                except processes.Cancelled:
+                    self.cancel_pass()
         step_label = self.state['step_id'] or 'complete'
-        self.out(
-            f"Stopped: {self.state['stop_reason']} · {self.state['run_id']} · step {step_label}"
-            f" · {self.state['passes']} passes"
-        )
+        try:
+            self.out(
+                f"Stopped: {self.state['stop_reason']} · {self.state['run_id']} · step {step_label}"
+                f" · {self.state['passes']} passes"
+            )
+        except OSError:
+            pass  # the terminal was closed; the outcome is recorded in .jochi/ and on the run branch
         return self.state
 
     def dry_run(self):
@@ -613,7 +688,18 @@ def main(argv=None):
     parser.add_argument('--timeout', type=int, default=3600, help='Per-pass and check timeout in seconds')
     parser.add_argument('--run-check', metavar='COMMAND',
                         help="Run a step's check command for an agent and undo the files it writes")
+    parser.add_argument('--stop', action='store_true',
+                        help='Stop the run in this repository: its current pass is cancelled; continue with --resume')
     args = parser.parse_args(argv)
+    if args.stop:
+        try:
+            path = workspace.stop_request_path(Path.cwd())
+            path.write_text('stop\n', encoding='utf-8')
+        except Stop as exc:
+            print('jochi-loop stopped: ' + str(exc), file=sys.stderr)
+            return 1
+        print('Stop requested: the run cancels its current pass and stops. Continue later with --resume.')
+        return 0
     if args.run_check is not None:
         try:
             return workspace.run_without_trace(Path.cwd(), args.run_check)
