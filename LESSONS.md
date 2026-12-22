@@ -82,7 +82,7 @@ Remaining risk: an agent that ignores the prompt and runs the bare check command
 
 ### F-12, F-13 · Owner names: typos become labels; labels are not sanitized
 
-**Status:** Fixed in [STORY-059](features/live-test-observations/stories/STORY-059.md)
+**Status:** Fixed in 64ca1af ([STORY-059](features/live-test-observations/stories/STORY-059.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-14 · The step variables were missing when the agent ran the check
 
-**Status:** Fixed in [STORY-059](features/live-test-observations/stories/STORY-059.md)
+**Status:** Fixed in 64ca1af ([STORY-059](features/live-test-observations/stories/STORY-059.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

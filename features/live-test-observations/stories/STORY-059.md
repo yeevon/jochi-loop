@@ -1,6 +1,6 @@
 # STORY-059 · Owner names are trimmed and exact; agent sessions get the step variables
 
-**Implemented** · Origin: [F-12](../F-12.md), [F-13](../F-13.md), [F-14](../F-14.md) · Decision: [D-05](../../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace)
+**Implemented** (64ca1af) · Origin: [F-12](../F-12.md), [F-13](../F-13.md), [F-14](../F-14.md) · Decision: [D-05](../../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace)
 
 Follow-ups to the F-01 owner rule (D-03) found in the live test. One name rule, nothing to configure: trim the ends, reject whitespace inside, match exactly. Both runs of a check see the same step variables.
 
