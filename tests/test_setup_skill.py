@@ -50,6 +50,8 @@ class SetupSkillTests(unittest.TestCase):
         body = self.raw
         self.assertIn('git status --porcelain`: anything new that is not a step', body)
         self.assertIn('.gitignore', body)
+        self.assertIn('covers the caches, build output, dependency folders, and local environment files', body)
+        self.assertIn('stops the run as `checks modified`', body)
         self.assertIn('`paths` finding naming cache or build files', body)
         self.assertIn('If you cannot commit', body)
         self.assertIn("git add workflow.json prompts checks .gitignore && git commit", body)
