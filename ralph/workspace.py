@@ -253,3 +253,31 @@ def copy_back(copy, root, paths):
             os.symlink(os.readlink(source), target)
         else:
             shutil.copy2(source, target)
+
+
+def enforce_copy_paths(copy, root, base, step_id, writable_patterns, protected_patterns):
+    """Judge a working copy's changes and copy the allowed ones back; return (stop_reason, findings, notices).
+
+    Nothing is copied back when a protected path changed, so the main tree stays untouched.
+    Paths outside the step's writable globs are attributed to the step and never copied back.
+    """
+    changed, head_moved = changes_since(copy, base)
+    notices = []
+    if head_moved:
+        notices.append(f'Discarded commits made inside the working copy of step {step_id}')
+    protected_hits = [p for p in changed if matches_any(p, protected_patterns)]
+    if protected_hits:
+        notices.append(f'Discarded pass of step {step_id} that changed checks: ' + ', '.join(protected_hits))
+        return 'checks modified', [], notices
+    allowed = [p for p in changed if matches_any(p, writable_patterns)]
+    outside = [p for p in changed if p not in allowed]
+    copy_back(copy, root, allowed)
+    if not outside:
+        return None, [], notices
+    finding = {
+        'owner': step_id,
+        'check': 'paths',
+        'reason': 'Wrote outside writable paths: ' + ', '.join(outside),
+    }
+    notices.append(f"Discarded paths outside step {step_id}: {', '.join(outside)}")
+    return None, [finding], notices

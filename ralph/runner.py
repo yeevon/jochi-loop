@@ -129,10 +129,24 @@ class Runner:
         if self.max_workers > 1:
             refuse_overlapping_writes(resolved, exempt=COMMON_WRITES)
 
-    def _require_concurrency_available(self, resolved):
-        self._check_concurrency(resolved)
-        if self.max_workers > 1:
-            raise Stop('Concurrent execution is not available yet')
+    def _require_tracked_agent_executable(self, agent_name, entry):
+        """Refuse an agent executable under `{workdir}` that a fresh working copy would not contain."""
+        command_name = entry['command'][0]
+        if (
+            self.max_workers == 1
+            or '/' not in command_name
+            or (Path(command_name).is_absolute() and '{workdir}' not in command_name)
+        ):
+            return
+        executable = Path(validate_agent_executable(self.root, agent_name, entry))
+        if not executable.is_relative_to(self.root):
+            return
+        relative = executable.relative_to(self.root).as_posix()
+        if not workspace.git(self.root, 'ls-tree', '--name-only', 'HEAD', '--', relative).strip():
+            raise Stop(
+                f'Agent {agent_name!r} executable {relative} is not tracked at HEAD, '
+                'so it would be missing from isolated working copies'
+            )
 
     # DAG scheduling and state validation
 
@@ -176,14 +190,14 @@ class Runner:
 
     # Agent and external check execution
 
-    def invoke(self, text, label):
+    def invoke(self, text, label, workdir=None):
         """One fresh, non-resumed agent session. Its final message is kept for the record only."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             prompt_path = tmp_path / 'prompt.md'
             message_path = tmp_path / 'last.md'
             values = {
-                'workdir': str(self.root),
+                'workdir': str(workdir or self.root),
                 'prompt': text,
                 'prompt_file': str(prompt_path),
                 'message_file': str(message_path),
@@ -275,11 +289,22 @@ class Runner:
         base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
         step_state = state['steps'][step_id]
         active_findings = list(step_state['retrigger_findings']) + list(step_state['findings'])
-        message = self.invoke(self.prompt(step, active_findings), f'Pass {passes} ({step_id})')
-
-        halted, guard_findings, notices = workspace.enforce_paths(
-            self.root, step_id, self.writable_globs(step), self.protected_globs()
-        )
+        text = self.prompt(step, active_findings)
+        label = f'Pass {passes} ({step_id})'
+        if self.max_workers > 1:
+            copy = workspace.create_copy(self.root, base, state['run_id'], step_id)
+            try:
+                message = self.invoke(text, label, workdir=copy)
+                halted, guard_findings, notices = workspace.enforce_copy_paths(
+                    copy, self.root, base, step_id, self.writable_globs(step), self.protected_globs()
+                )
+            finally:
+                workspace.remove_copy(self.root, copy)
+        else:
+            message = self.invoke(text, label)
+            halted, guard_findings, notices = workspace.enforce_paths(
+                self.root, step_id, self.writable_globs(step), self.protected_globs()
+            )
         blocker = None
         if not halted:
             blocker, found, more = workspace.inspect_blocker(self.root, step_id)
@@ -350,6 +375,8 @@ class Runner:
         """Prepare a fresh run on a new branch, or load and validate a resumed one."""
         if workspace.changed_paths(self.root):
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
+        if self.max_workers > 1:
+            workspace.prune_copies(self.root)
         previous = state_store.load_state(self.root)
         if self.resume:
             wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
@@ -358,7 +385,8 @@ class Runner:
                     f"Run {previous['run_id']} already reached pass limit "
                     f"({previous['passes']} >= {self.limit})"
                 )
-            self._require_concurrency_available(resolved)
+            self._check_concurrency(resolved)
+            self._require_tracked_agent_executable(agent_name, agent_entry)
             workspace.git(self.root, 'switch', '-q', previous['branch'])
             # Re-check after the switch: the run branch may hold a blocker this branch lacks.
             state_store.refuse_blocked_resume(self.root, previous)
@@ -378,7 +406,8 @@ class Runner:
 
         self.workflow_ref, self.workflow = self._prepare_config(None)
         self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(None)
-        self._require_concurrency_available(self.workflow)
+        self._check_concurrency(self.workflow)
+        self._require_tracked_agent_executable(self.agent_name, self.agent_entry)
         run_id = workspace.next_run_id(self.root, RUNS)
         branch = f'ralph/{run_id}'
         workspace.git(self.root, 'switch', '-q', '-c', branch)

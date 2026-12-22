@@ -387,13 +387,10 @@ class BlockerAndStopRuleTests(unittest.TestCase):
                 self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
                 self.assertIn('Max workers: 1', h.runner(max_workers=1).dry_run())
 
-    def test_concurrent_run_is_not_available_yet_but_dry_run_previews_groups(self):
+    def test_dry_run_previews_max_workers_and_concurrent_groups(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp, workflow=diamond_workflow())
             with patch.dict(os.environ, h.env()):
-                with self.assertRaisesRegex(ralph.Stop, 'Concurrent execution is not available yet'):
-                    h.runner(max_workers=2).run()
-                self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
                 preview = h.runner(max_workers=2).dry_run()
         self.assertIn('Max workers: 2', preview)
         self.assertIn('Concurrent: step_a, step_b', preview)

@@ -1,6 +1,6 @@
 # STORY-048 · Run each step in its own working copy with attributed path checks and copy-back
 
-**Proposed** · Depends on: [STORY-047](STORY-047.md) · [Feature 04](../FEATURE.md)
+**Implemented** · Depends on: [STORY-047](STORY-047.md) · [Feature 04](../FEATURE.md)
 
 Wire isolated working copies into `Runner` for `--max-workers > 1`, still dispatching one step at a time, so isolation and attribution are proven before concurrency.
 
