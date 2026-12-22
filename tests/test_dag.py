@@ -1162,6 +1162,25 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
             )
             self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
 
+            # 5. BUG-008: check_part.py handles malformed or non-object roster.json with 'roster'-owned findings (no traceback).
+            for bad_roster_raw, expected_check in (
+                ('{not valid json', 'roster-json'),
+                ('["not", "an", "object"]', 'roster-type'),
+                (json.dumps({'schema_version': 1, 'topic': 'lantern', 'aspects': ['a', 'b']}), 'roster-aspects'),
+            ):
+                (out_dir / 'roster.json').write_text(bad_roster_raw, encoding='utf-8')
+                bad_roster_res = subprocess.run(
+                    [sys.executable, 'checks/check_part.py', 'step_a', 'out/lantern/roster.json', 'out/lantern/part_a.json', 'a'],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(bad_roster_res.returncode, 1)
+                self.assertEqual(bad_roster_res.stderr, '')
+                parsed_bad = json.loads(bad_roster_res.stdout)
+                self.assertEqual(len(parsed_bad), 1)
+                self.assertEqual(parsed_bad[0]['owner'], 'roster')
+                self.assertEqual(parsed_bad[0]['check'], expected_check)
 
 
 if __name__ == '__main__':

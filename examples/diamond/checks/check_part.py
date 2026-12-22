@@ -30,7 +30,31 @@ def main():
         }]))
         return 1
 
-    roster = json.loads(roster_path.read_text(encoding='utf-8'))
+    try:
+        roster = json.loads(roster_path.read_text(encoding='utf-8'))
+    except ValueError as exc:
+        print(json.dumps([{
+            'owner': 'roster',
+            'check': 'roster-json',
+            'reason': f'Invalid JSON in {roster_path.as_posix()}: {exc}',
+        }]))
+        return 1
+
+    if not isinstance(roster, dict):
+        print(json.dumps([{
+            'owner': 'roster',
+            'check': 'roster-type',
+            'reason': f'{roster_path.as_posix()} root must be a JSON object',
+        }]))
+        return 1
+
+    if not isinstance(roster.get('aspects'), dict):
+        print(json.dumps([{
+            'owner': 'roster',
+            'check': 'roster-aspects',
+            'reason': f'{roster_path.as_posix()} "aspects" must be a JSON object',
+        }]))
+        return 1
 
     try:
         data = json.loads(part_path.read_text(encoding='utf-8'))
