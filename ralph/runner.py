@@ -321,7 +321,7 @@ class Runner:
         created = []
         try:
             results = self.dispatch(members, base, prompts, created)
-            discard = self.refuse_main_tree_edits()
+            discard = self.refuse_main_tree_edits(base)
             for step_id, passes in members:
                 message, timed_out, copy = results[step_id]
                 if discard:
@@ -342,23 +342,40 @@ class Runner:
             for copy in created:
                 workspace.remove_copy(self.root, copy)
 
-    def refuse_main_tree_edits(self):
-        """Revert and report edits an agent made straight to the main tree during a batch.
+    def refuse_main_tree_edits(self, base):
+        """Revert and report edits an agent made straight to the main repository during a batch.
 
-        The main tree is clean when a batch starts and nothing is copied back before results
-        are applied, so any change is unattributable to one step. Returns whether the batch
-        must be discarded.
+        The main tree is clean, on the run branch, and at `base` when a batch starts, and nothing
+        is copied back before results are applied. Any change, new commit, or branch switch is
+        therefore unattributable to one step. Returns whether the batch must be discarded.
         """
+        state = self.state
         stray = workspace.changed_paths(self.root)
-        if not stray:
+        head = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+        branch = workspace.git(self.root, 'symbolic-ref', '--short', '-q', 'HEAD', check=False).strip()
+        moved = head != base or branch != state['branch']
+        if not stray and not moved:
             return False
-        workspace.revert_paths(self.root, stray)
-        protected = [p for p in stray if matches_any(p, self.protected_globs())]
-        self.out(
-            'Reverted edits made to the main tree during the batch: ' + ', '.join(stray)
-            + (f" (protected: {', '.join(protected)})" if protected else '')
-        )
-        self.state['stop_reason'] = 'main tree modified'
+        notices = []
+        if moved:
+            subjects = workspace.git(self.root, 'log', '--format=%s', f'{base}..{head}', check=False).splitlines()
+            notices.append(
+                f"Reset the run branch to {base[:12]}: HEAD moved during the batch (on {branch or 'a detached HEAD'}"
+                + (f"; commits: {'; '.join(subjects)}" if subjects else '') + ')'
+            )
+            workspace.git(self.root, 'switch', '-q', '-f', state['branch'])
+            workspace.git(self.root, 'reset', '-q', '--hard', base)
+        leftover = workspace.changed_paths(self.root)
+        workspace.revert_paths(self.root, leftover)
+        if stray:
+            protected = [p for p in stray if matches_any(p, self.protected_globs())]
+            notices.append(
+                'Reverted edits made to the main tree during the batch: ' + ', '.join(stray)
+                + (f" (protected: {', '.join(protected)})" if protected else '')
+            )
+        for notice in notices:
+            self.out(notice)
+        state['stop_reason'] = 'main tree modified'
         return True
 
     def dispatch(self, members, base, prompts, created):

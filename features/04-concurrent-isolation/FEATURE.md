@@ -55,4 +55,4 @@ Running multiple agents concurrently in one shared working tree breaks path enfo
 | [BUG-013 · Agent edits to the main tree during a concurrent batch bypass path enforcement](bugs/BUG-013.md) | High | Fixed |
 | [BUG-014 · Gitignored step outputs pass in single-tree mode but never leave an isolated working copy](bugs/BUG-014.md) | Medium | Fixed |
 | [BUG-015 · Working-copy cleanup runs a repository-wide `git worktree prune`, dropping the user's own worktrees](bugs/BUG-015.md) | Medium | Fixed |
-| [BUG-016 · A commit made straight to the main repository during a concurrent batch goes undetected](bugs/BUG-016.md) | Low | Open |
+| [BUG-016 · A commit made straight to the main repository during a concurrent batch goes undetected](bugs/BUG-016.md) | Low | Fixed |

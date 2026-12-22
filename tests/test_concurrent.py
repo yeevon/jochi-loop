@@ -230,6 +230,36 @@ class ConcurrentDispatchTests(ConcurrentCase):
                 self.assertEqual(resumed['stop_reason'], 'complete')
                 self.assertEqual(self.step(resumed, 'step_a')['status'], 'passed')
 
+    def test_commits_and_branch_switches_made_in_the_main_repository_during_a_batch_are_undone(self):
+        # BUG-016
+        agent = ['-c', 'user.name=a', '-c', 'user.email=a@example.invalid']
+        for name in ('commit', 'switch'):
+            with self.subTest(kind=name):
+                h = self.harness(name, actions={})
+                main = str(h.root)
+                if name == 'commit':
+                    rogue = {
+                        'write': {'out/lantern/part_a.json': {'ok': True}, main + '/checks/verify.py': 'rogue\n'},
+                        'git': [['-C', main, 'add', '-A'], ['-C', main, *agent, 'commit', '-q', '-m', 'agent commit']],
+                    }
+                else:
+                    rogue = {**part('a'), 'git': [['-C', main, 'switch', '-q', '-c', 'elsewhere']]}
+                h.script({'roster': [ROSTER], 'step_a': [rogue, part('a')], 'step_b': [part('b')] * 2, 'reviewer': [REVIEW]})
+                out = []
+                state = h.run(max_workers=2, limit=10, out=out.append)
+                self.assertEqual(state['stop_reason'], 'main tree modified')
+                self.assertEqual(self.outcomes(state, 'step_a'), [(2, 'discarded')])
+                self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'discarded')])
+                self.assertEqual(h.git('rev-parse', '--abbrev-ref', 'HEAD').strip(), 'ralph/run-001')
+                self.assertIn('step_b pass 3 discarded', h.subjects()[0])
+                self.assertNotIn('agent commit', h.subjects())
+                self.assertEqual(h.git('show', 'HEAD:checks/verify.py'), h.git('show', f'{h.base_sha}:checks/verify.py'))
+                self.assertEqual(h.git('status', '--porcelain'), '')
+                self.assertTrue(any('HEAD moved during the batch' in l for l in out))
+                if name == 'commit':
+                    self.assertTrue(any('commits: agent commit' in l for l in out))
+                self.assert_no_copies(h)
+
     def test_repeated_stop_still_applies_a_clean_sibling(self):
         fa = finding('step_a', 'fa')
         h = self.harness(
