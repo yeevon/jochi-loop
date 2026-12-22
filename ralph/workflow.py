@@ -1,4 +1,5 @@
 """Load, validate, and resolve declarative workflow.json files."""
+import heapq
 import json
 from pathlib import Path
 import re
@@ -172,14 +173,95 @@ def load_workflow(root, spec='workflow.json'):
         check = _require_non_empty_str(raw_step.get('check'), f"Step {step_id!r} 'check'")
         substitute(check, parameters, None, context=f"step {step_id!r} 'check'")
 
+        if 'after' in raw_step:
+            raw_after = raw_step['after']
+            if not isinstance(raw_after, list):
+                raise Stop(f"Step {step_id!r} 'after' must be a list of step ids")
+        else:
+            raw_after = []
+        after = []
+        seen_after = set()
+        for a_idx, dep in enumerate(raw_after):
+            dep_id = _require_non_empty_str(dep, f"Step {step_id!r} 'after[{a_idx}]'")
+            if dep_id in seen_after:
+                raise Stop(f"Duplicate dependency {dep_id!r} in step {step_id!r} 'after'")
+            seen_after.add(dep_id)
+            after.append(dep_id)
+
         step = dict(raw_step)
-        step.update(id=step_id, prompt=prompt, writes=writes, check=check)
+        step.update(id=step_id, prompt=prompt, writes=writes, check=check, after=after)
         steps.append(step)
 
+    graph = _build_dependency_graph(steps)
     return {
         'parameters': parameters,
         'protected': protected,
         'steps': steps,
+        **graph,
+    }
+
+
+def _build_dependency_graph(steps):
+    """Validate step 'after' references/cycles and compute topological metadata."""
+    steps_by_id = {step['id']: step for step in steps}
+    decl_index = {step['id']: idx for idx, step in enumerate(steps)}
+    dependents = {step['id']: [] for step in steps}
+    in_degree = {}
+
+    for step in steps:
+        sid = step['id']
+        for dep in step['after']:
+            if dep not in steps_by_id:
+                raise Stop(f"Step {sid!r} depends on unknown step {dep!r} in 'after'")
+            dependents[dep].append(sid)
+        in_degree[sid] = len(step['after'])
+
+    ready_heap = [
+        (decl_index[step['id']], step['id'])
+        for step in steps
+        if in_degree[step['id']] == 0
+    ]
+    heapq.heapify(ready_heap)
+
+    order = []
+    while ready_heap:
+        _, sid = heapq.heappop(ready_heap)
+        order.append(sid)
+        for child in dependents[sid]:
+            in_degree[child] -= 1
+            if in_degree[child] == 0:
+                heapq.heappush(ready_heap, (decl_index[child], child))
+
+    if len(order) < len(steps):
+        remaining = {step['id'] for step in steps if in_degree[step['id']] > 0}
+        curr = min(remaining, key=lambda s: decl_index[s])
+        walk = []
+        pos = {}
+        while curr not in pos:
+            pos[curr] = len(walk)
+            walk.append(curr)
+            curr = next(dep for dep in steps_by_id[curr]['after'] if dep in remaining)
+        cycle_nodes = list(reversed(walk[pos[curr]:]))
+        anchor = min(range(len(cycle_nodes)), key=lambda i: decl_index[cycle_nodes[i]])
+        rotated = cycle_nodes[anchor:] + cycle_nodes[:anchor]
+        chain = ' -> '.join([*rotated, rotated[0]])
+        raise Stop(f'Dependency cycle detected in workflow: {chain}')
+
+    anc_sets = {}
+    for sid in order:
+        anc = set()
+        for dep in steps_by_id[sid]['after']:
+            anc.add(dep)
+            anc.update(anc_sets[dep])
+        anc_sets[sid] = anc
+
+    ancestors = {sid: [u for u in order if u in anc_sets[sid]] for sid in order}
+    descendants = {sid: [v for v in order if sid in anc_sets[v]] for sid in order}
+    return {
+        'order': order,
+        'steps_by_id': steps_by_id,
+        'ancestors': ancestors,
+        'descendants': descendants,
     }
 
 
@@ -214,7 +296,7 @@ def resolve_workflow(root, workflow, params):
         ]
         check = substitute(step['check'], declared, ordered_params, context=f"step {step_id!r} 'check'")
         resolved = dict(step)
-        resolved.update(prompt=prompt_rel, writes=writes, check=check)
+        resolved.update(prompt=prompt_rel, writes=writes, check=check, after=list(step['after']))
         resolved_steps.append(resolved)
 
     return {
@@ -222,6 +304,10 @@ def resolve_workflow(root, workflow, params):
         'params': ordered_params,
         'protected': resolved_protected,
         'steps': resolved_steps,
+        'order': list(workflow['order']),
+        'steps_by_id': {step['id']: step for step in resolved_steps},
+        'ancestors': {sid: list(deps) for sid, deps in workflow['ancestors'].items()},
+        'descendants': {sid: list(deps) for sid, deps in workflow['descendants'].items()},
     }
 
 
