@@ -252,7 +252,8 @@ class ExternalCheckTests(unittest.TestCase):
             self.assertEqual(state['stop_reason'], 'complete')
             self.assertTrue(state['finished'])
             self.assertEqual(state['passes'], 2)
-            self.assertEqual(state['step_index'], 2)
+            self.assertEqual(state['steps']['step1']['status'], 'passed')
+            self.assertEqual(state['steps']['step2']['status'], 'passed')
             self.assertIsNone(state['step_id'])
             self.assertEqual(state['agent'], 'stdin_file')
             self.assertEqual(len(h.calls()), 2)
@@ -268,7 +269,7 @@ class ExternalCheckTests(unittest.TestCase):
                 ],
             )
             state = h.run(limit=2)
-            self.assertEqual(state['step_index'], 0)
+            self.assertEqual(state['steps']['step1']['status'], 'needs_retry')
             self.assertEqual(state['step_id'], 'step1')
             self.assertEqual(state['stop_reason'], 'limit')
             self.assertIn('All checks pass', (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8'))
@@ -283,9 +284,9 @@ class ExternalCheckTests(unittest.TestCase):
                 ],
             )
             state = h.run(limit=1)
-            self.assertEqual(state['step_index'], 0)
-            self.assertEqual(len(state['findings']), 1)
-            finding = state['findings'][0]
+            self.assertEqual(state['step_id'], 'step1')
+            self.assertEqual(len(state['steps']['step1']['findings']), 1)
+            finding = state['steps']['step1']['findings'][0]
             self.assertEqual(finding['owner'], 'step1')
             self.assertEqual(finding['check'], 'check-output')
             self.assertIn('Traceback: boom', finding['reason'])
@@ -370,7 +371,8 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
                 },
             ])
             state = h.run(agent='stdin_stdout', limit=1)
-            self.assertEqual(state['step_index'], 1)
+            self.assertEqual(state['step_id'], 'step2')
+            self.assertEqual(state['steps']['step1']['status'], 'passed')
             saved_msg = (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8')
             self.assertIn('No final message (agent exited 0).', saved_msg)
             self.assertIn('diagnostic warning from agent', saved_msg)
@@ -466,7 +468,8 @@ class PathEnforcementTests(unittest.TestCase):
             state = h.run(limit=5)
             self.assertEqual(state['stop_reason'], 'checks modified')
             self.assertNotIn('forged', h.state())
-            self.assertEqual(h.state()['step_index'], 0)
+            self.assertEqual(h.state()['step_id'], 'step1')
+            self.assertEqual(h.state()['steps']['step1']['status'], 'pending')
 
     def test_outside_writes_and_nested_single_star_reverted_while_valid_writes_kept(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -481,10 +484,11 @@ class PathEnforcementTests(unittest.TestCase):
             self.assertTrue((h.root / 'out/alpha/one.json').is_file())
             self.assertFalse((h.root / 'out/alpha/nested/extra.json').exists())
             self.assertFalse((h.root / 'notes.txt').exists())
-            self.assertEqual(state['step_index'], 0)
-            self.assertEqual(state['findings'][0]['check'], 'paths')
-            self.assertIn('out/alpha/nested/extra.json', state['findings'][0]['reason'])
-            self.assertIn('notes.txt', state['findings'][0]['reason'])
+            self.assertEqual(state['step_id'], 'step1')
+            step1_findings = state['steps']['step1']['findings']
+            self.assertEqual(step1_findings[0]['check'], 'paths')
+            self.assertIn('out/alpha/nested/extra.json', step1_findings[0]['reason'])
+            self.assertIn('notes.txt', step1_findings[0]['reason'])
 
     def test_repo_root_blocked_json_allowed_and_stops_run(self):
         blocker = {
@@ -577,14 +581,16 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 self.assertEqual(
                     set(snap.keys()),
                     {
-                        'run_id', 'workflow', 'params', 'agent', 'branch', 'step_index', 'step_id',
-                        'passes', 'findings', 'failure', 'stop_reason', 'finished',
+                        'run_id', 'workflow', 'params', 'agent', 'branch', 'step_id',
+                        'steps', 'passes', 'stop_reason', 'finished',
                     },
                 )
                 self.assertEqual(
-                    (snap['run_id'], snap['agent'], snap['passes'], snap['step_index'], snap['finished']),
-                    ('run-001', 'stdin_file', 1, 0, False),
+                    (snap['run_id'], snap['agent'], snap['passes'], snap['step_id'], snap['finished']),
+                    ('run-001', 'stdin_file', 1, 'step1', False),
                 )
+                self.assertEqual(snap['steps']['step1']['status'], 'needs_retry')
+                self.assertEqual(snap['steps']['step2']['status'], 'pending')
                 r.one_pass()
                 r.one_pass()
 
@@ -672,7 +678,8 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             first = h.run(agent='stdin_file', limit=1)
             self.assertEqual(first['stop_reason'], 'limit')
             self.assertTrue(first['finished'])
-            self.assertEqual(first['step_index'], 1)
+            self.assertEqual(first['steps']['step1']['status'], 'passed')
+            self.assertEqual(first['steps']['step2']['status'], 'pending')
             self.assertEqual(first['step_id'], 'step2')
             self.assertEqual(first['passes'], 1)
             self.assertEqual(first['agent'], 'stdin_file')
@@ -712,7 +719,8 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             stopped = h.run(agent='stdin_file', limit=5)
             self.assertTrue(stopped['stop_reason'].startswith('repeated '))
             self.assertEqual(stopped['passes'], 2)
-            self.assertEqual(stopped['step_index'], 0)
+            self.assertEqual(stopped['step_id'], 'step1')
+            self.assertEqual(stopped['steps']['step1']['status'], 'needs_retry')
 
             resumed = h.run(resume=True, agent='file_stdout', limit=6)
             self.assertEqual(resumed['stop_reason'], 'complete')
