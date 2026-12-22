@@ -1,6 +1,6 @@
 # STORY-041 · Extract state persistence and validation into `ralph/state.py`
 
-**Proposed** · Phase C · Depends on: [STORY-040](STORY-040.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase C · Depends on: [STORY-040](STORY-040.md) · [Feature 03.1](../FEATURE.md)
 
 Move the mechanical half of state handling (paths, persistence, scheduling, validation, resume preparation) out of `Runner`, leaving pass transitions for STORY-042.
 

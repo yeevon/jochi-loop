@@ -1,8 +1,6 @@
 """External Ralph loop. Start one fresh agent session per pass and decide continuation from external checks."""
 import argparse
 from datetime import datetime, timezone
-import json
-import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -10,7 +8,9 @@ import sys
 import tempfile
 
 from ralph import checks, workspace
+from ralph import state as state_store
 from ralph.checks import failure_id
+from ralph.state import PROGRESS, RUNS, STATE
 from ralph.agents import (
     load_agents,
     render_agent_invocation,
@@ -18,7 +18,6 @@ from ralph.agents import (
 )
 from ralph.workflow import (
     Stop,
-    load_json,
     load_workflow,
     normalize_workflow_ref,
     parse_params,
@@ -26,10 +25,6 @@ from ralph.workflow import (
     substitute_known,
 )
 
-RALPH_DIR = Path('.ralph')
-STATE = RALPH_DIR / 'state.json'
-PROGRESS = RALPH_DIR / 'progress.md'
-RUNS = RALPH_DIR / 'runs'
 RUNNER_PROTECTED = ('.ralph/**', '.ralph')
 COMMON_WRITES = ('blocked.json',)
 DEFAULT_LIMIT = 20
@@ -58,23 +53,6 @@ class Runner:
         self.state = None
 
     # State and workflow configuration
-
-    def save(self):
-        path = self.root / STATE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as stream:
-            json.dump(self.state, stream, indent=2)
-            stream.write('\n')
-        os.replace(stream.name, path)
-
-    def load_state(self):
-        path = self.root / STATE
-        if not path.is_file():
-            return None
-        try:
-            return load_json(path)
-        except (OSError, ValueError) as exc:
-            raise Stop(f'Unreadable state file {STATE}: {exc}') from exc
 
     def _prepare_config(self, previous=None):
         """Resolve workflow and parameters for either a fresh run or a resumed run."""
@@ -138,178 +116,11 @@ class Runner:
 
     # DAG scheduling and state validation
 
-    @staticmethod
-    def _new_step_state():
-        return {
-            'status': 'pending',
-            'findings': [],
-            'retrigger_findings': [],
-            'attempt_history': [],
-            'last_failure': None,
-            'retrigger_failures': {},
-        }
-
     def ready_steps(self):
-        """All non-passed step IDs in canonical topological order whose dependencies have passed."""
-        steps_state = self.state['steps']
-        steps_by_id = self.workflow['steps_by_id']
-        return [
-            sid
-            for sid in self.workflow['order']
-            if steps_state[sid]['status'] != 'passed'
-            and all(steps_state[dep]['status'] == 'passed' for dep in steps_by_id[sid]['after'])
-        ]
+        return state_store.ready_steps(self.state, self.workflow)
 
     def next_ready_step(self):
-        """First ready step ID in canonical topological order, or None when complete."""
-        ready = self.ready_steps()
-        return ready[0] if ready else None
-
-    @staticmethod
-    def _validate_finding_list(items, expected_owner, label):
-        if not isinstance(items, list):
-            raise Stop(f'Invalid state file {STATE}: {label} must be a list')
-        for idx, item in enumerate(items):
-            if not isinstance(item, dict):
-                raise Stop(f'Invalid state file {STATE}: {label}[{idx}] must be an object')
-            owner = item.get('owner')
-            reason = item.get('reason')
-            if not isinstance(owner, str) or not owner.strip():
-                raise Stop(f"Invalid state file {STATE}: {label}[{idx}] missing non-empty 'owner'")
-            if owner != expected_owner:
-                raise Stop(
-                    f'Invalid state file {STATE}: {label}[{idx}] owner {owner!r} '
-                    f'does not match step {expected_owner!r}'
-                )
-            if not isinstance(reason, str) or not reason.strip():
-                raise Stop(f"Invalid state file {STATE}: {label}[{idx}] missing non-empty 'reason'")
-            if 'check' in item and item['check'] is not None:
-                if not isinstance(item['check'], str) or not item['check'].strip():
-                    raise Stop(f"Invalid state file {STATE}: {label}[{idx}] 'check' must be a non-empty string")
-
-    def _validate_steps_state(self, previous, resolved):
-        if not isinstance(previous, dict):
-            raise Stop(f'Invalid state file {STATE}: root must be a JSON object')
-        passes = previous.get('passes')
-        if isinstance(passes, bool) or not isinstance(passes, int) or passes < 0:
-            raise Stop(f"Invalid state file {STATE}: 'passes' must be a non-negative integer")
-        for key in ('run_id', 'branch'):
-            val = previous.get(key)
-            if not isinstance(val, str) or not val.strip():
-                raise Stop(f'Invalid state file {STATE}: {key!r} must be a non-empty string')
-
-        steps_state = previous.get('steps')
-        if not isinstance(steps_state, dict):
-            raise Stop(f"Invalid state file {STATE}: missing or malformed 'steps' mapping")
-
-        order = resolved['order']
-        expected_ids = set(order)
-        actual_ids = set(steps_state.keys())
-        if actual_ids != expected_ids:
-            missing = [sid for sid in order if sid not in actual_ids]
-            extra = sorted(actual_ids - expected_ids)
-            parts = []
-            if missing:
-                parts.append('missing ' + ', '.join(missing))
-            if extra:
-                parts.append('unknown ' + ', '.join(extra))
-            raise Stop(f"Invalid state file {STATE}: 'steps' mismatch with workflow ({'; '.join(parts)})")
-
-        valid_statuses = ('pending', 'passed', 'needs_retry')
-        for sid in order:
-            entry = steps_state[sid]
-            if not isinstance(entry, dict):
-                raise Stop(f"Invalid state file {STATE}: step {sid!r} state must be an object")
-            status = entry.get('status')
-            if status not in valid_statuses:
-                raise Stop(f'Invalid state file {STATE}: step {sid!r} has invalid status {status!r}')
-
-            self._validate_finding_list(entry.get('findings'), sid, f"steps[{sid!r}].findings")
-            self._validate_finding_list(
-                entry.get('retrigger_findings'), sid, f"steps[{sid!r}].retrigger_findings"
-            )
-
-            history = entry.get('attempt_history')
-            if not isinstance(history, list):
-                raise Stop(f"Invalid state file {STATE}: steps[{sid!r}].attempt_history must be a list")
-            for idx, rec in enumerate(history):
-                if not isinstance(rec, dict):
-                    raise Stop(
-                        f"Invalid state file {STATE}: steps[{sid!r}].attempt_history[{idx}] must be an object"
-                    )
-                rec_pass = rec.get('pass')
-                rec_agent = rec.get('agent')
-                rec_rc = rec.get('exit_code')
-                rec_outcome = rec.get('outcome')
-                if isinstance(rec_pass, bool) or not isinstance(rec_pass, int) or rec_pass < 1:
-                    raise Stop(
-                        f"Invalid state file {STATE}: steps[{sid!r}].attempt_history[{idx}].pass must be an int >= 1"
-                    )
-                if not isinstance(rec_agent, str) or not rec_agent.strip():
-                    raise Stop(
-                        f"Invalid state file {STATE}: steps[{sid!r}].attempt_history[{idx}].agent must be non-empty"
-                    )
-                if isinstance(rec_rc, bool) or not isinstance(rec_rc, int):
-                    raise Stop(
-                        f"Invalid state file {STATE}: steps[{sid!r}].attempt_history[{idx}].exit_code must be an int"
-                    )
-                if not isinstance(rec_outcome, str) or not rec_outcome.strip():
-                    raise Stop(
-                        f"Invalid state file {STATE}: steps[{sid!r}].attempt_history[{idx}].outcome must be non-empty"
-                    )
-
-            if 'last_failure' not in entry:
-                raise Stop(f"Invalid state file {STATE}: steps[{sid!r}] missing 'last_failure'")
-            last_failure = entry['last_failure']
-            if last_failure is not None and (not isinstance(last_failure, str) or not last_failure.strip()):
-                raise Stop(
-                    f"Invalid state file {STATE}: steps[{sid!r}].last_failure must be null or non-empty string"
-                )
-
-            retrigger_failures = entry.get('retrigger_failures')
-            if not isinstance(retrigger_failures, dict):
-                raise Stop(f"Invalid state file {STATE}: steps[{sid!r}].retrigger_failures must be an object")
-            valid_sources = set(resolved['descendants'][sid])
-            for source_id, fid in retrigger_failures.items():
-                if source_id not in valid_sources:
-                    raise Stop(
-                        f"Invalid state file {STATE}: steps[{sid!r}].retrigger_failures key {source_id!r} "
-                        f'is not a downstream dependent of {sid!r}'
-                    )
-                if not isinstance(fid, str) or not fid.strip():
-                    raise Stop(
-                        f"Invalid state file {STATE}: steps[{sid!r}].retrigger_failures[{source_id!r}] "
-                        'must be a non-empty string'
-                    )
-
-        steps_by_id = resolved['steps_by_id']
-        for sid in order:
-            entry = steps_state[sid]
-            if entry['status'] == 'passed':
-                for dep in steps_by_id[sid]['after']:
-                    if steps_state[dep]['status'] != 'passed':
-                        raise Stop(
-                            f'Inconsistent DAG state in {STATE}: passed step {sid!r} '
-                            f'depends on non-passed step {dep!r} ({steps_state[dep]["status"]})'
-                        )
-                if entry['findings'] or entry['retrigger_findings']:
-                    raise Stop(
-                        f'Inconsistent DAG state in {STATE}: passed step {sid!r} cannot have active findings'
-                    )
-
-        ready = [
-            sid
-            for sid in order
-            if steps_state[sid]['status'] != 'passed'
-            and all(steps_state[dep]['status'] == 'passed' for dep in steps_by_id[sid]['after'])
-        ]
-        if not ready:
-            raise Stop(f'Inconsistent DAG state in {STATE}: all steps are passed on an unfinished run')
-
-        if 'step_id' in previous:
-            step_id = previous['step_id']
-            if not isinstance(step_id, str) or step_id not in ready:
-                raise Stop(f'Invalid or non-ready step_id {step_id!r} in {STATE}')
+        return state_store.next_ready_step(self.state, self.workflow)
 
     # Prompts
 
@@ -610,7 +421,7 @@ class Runner:
             state['stop_reason'] = 'limit'
         if state['stop_reason']:
             state['finished'] = True
-        self.save()
+        state_store.save_state(self.root, self.state)
         workspace.commit_pass(
             self.root, f"ralph {self.state['run_id']} {step_id} pass {passes} {outcome}"
         )
@@ -632,7 +443,7 @@ class Runner:
         if previous.get('stop_reason') == 'complete':
             raise Stop(f"Run {previous.get('run_id')} is already complete")
         wf_ref, resolved = self._prepare_config(previous)
-        self._validate_steps_state(previous, resolved)
+        state_store.validate_steps_state(previous, resolved)
         if previous.get('stop_reason') == 'blocked' and (self.root / 'blocked.json').exists():
             raise Stop(
                 f"Run {previous['run_id']} stopped on blocked.json; "
@@ -644,7 +455,7 @@ class Runner:
     def start(self):
         if workspace.changed_paths(self.root):
             raise Stop('Uncommitted changes. Commit or stash them before starting a run.')
-        previous = self.load_state()
+        previous = state_store.load_state(self.root)
         if self.resume:
             wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
             if previous.get('passes', 0) >= self.limit:
@@ -663,16 +474,7 @@ class Runner:
             self.agents_config = agents_cfg
             self.agent_name = agent_name
             self.agent_entry = agent_entry
-            prev_stop = previous.get('stop_reason')
-            if isinstance(prev_stop, str) and prev_stop.startswith('repeated '):
-                for entry in previous['steps'].values():
-                    entry['last_failure'] = None
-                    entry['retrigger_failures'] = {}
-            previous['steps'] = {sid: previous['steps'][sid] for sid in resolved['order']}
-            previous['stop_reason'] = None
-            previous['finished'] = False
-            previous['agent'] = agent_name
-            self.state = previous
+            self.state = state_store.prepare_resume_state(previous, resolved, agent_name)
             self.state['step_id'] = self.next_ready_step()
             return
 
@@ -686,19 +488,10 @@ class Runner:
         run_id = workspace.next_run_id(self.root, RUNS)
         branch = f'ralph/{run_id}'
         workspace.git(self.root, 'switch', '-q', '-c', branch)
-        steps_state = {sid: self._new_step_state() for sid in self.workflow['order']}
-        self.state = {
-            'run_id': run_id,
-            'workflow': self.workflow_ref,
-            'params': dict(self.workflow['params']),
-            'agent': self.agent_name,
-            'branch': branch,
-            'step_id': None,
-            'steps': steps_state,
-            'passes': 0,
-            'stop_reason': None,
-            'finished': False,
-        }
+        self.state = state_store.new_run_state(
+            run_id, self.workflow_ref, self.workflow['params'], self.agent_name, branch,
+            self.workflow['order'],
+        )
         self.state['step_id'] = self.next_ready_step()
 
     def run(self):
@@ -718,7 +511,7 @@ class Runner:
         return self.state
 
     def dry_run(self):
-        previous = self.load_state()
+        previous = state_store.load_state(self.root)
         if self.resume:
             wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
             run_id = previous['run_id']
