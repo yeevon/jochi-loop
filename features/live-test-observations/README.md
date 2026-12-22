@@ -9,7 +9,9 @@ Set up a stages 0 to 4 workflow in `goblin-return-rpg` on branch `jochi-loop`, l
 - Dry runs and a no-op trial first, then three real runs on day 1 (run-001 to run-003, 20-pass limit) after the owner approved spending agent quota.
 - Only friction caused by jochi-loop itself is logged. Problems from how the target repo is set up are left out.
 
-Lessons learned, fix approaches, and architectural decisions from these tests are in [LESSONS.md](LESSONS.md).
+Lessons learned, fix approaches, and architectural decisions from these tests are in [LESSONS.md](../../LESSONS.md).
+
+IDs: `F-NN` is an observed issue, `D-NN` is an architectural decision, and `L-NN` is a lesson. The numbers are independent: D-02 has nothing to do with F-02. The index below and each issue file name the decisions that apply to it, and each decision names its issues.
 
 ## Status values
 
@@ -21,19 +23,19 @@ Items stay here as observations. They are not stories: pick one up only when the
 
 ## Index
 
-| ID | Observation | Status | Related |
-| --- | --- | --- | --- |
-| [F-01](F-01.md) | Check owners must be step ids | Fixed (7a22f45) | [STORY-057](stories/STORY-057.md) |
-| [F-02](F-02.md) | No derived or per-step parameters | Open | |
-| [F-03](F-03.md) | Review steps need a prompt file each | Open | F-02 |
-| [F-04](F-04.md) | Checks run inside the agent session, so their writes fail the pass | Confirmed | [WATCH-011](../backlog/WATCH-011.md), F-08 |
-| [F-05](F-05.md) | The dry run does not run check commands | Confirmed | [WATCH-002](../backlog/WATCH-002.md) |
-| [F-06](F-06.md) | Shared write paths are repeated in every step | Open | |
-| [F-07](F-07.md) | No run-start hook for preparing the working tree | Confirmed | |
-| [F-08](F-08.md) | No step type that runs a command without an agent | Open | F-04 |
-| [F-09](F-09.md) | Repeat detection only compares consecutive failures | Confirmed | F-10, [WATCH-004](../backlog/WATCH-004.md) |
-| [F-10](F-10.md) | Review sessions use up the pass limit | Confirmed | F-09 |
-| [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | |
+| ID | Observation | Status | Decisions | Related |
+| --- | --- | --- | --- | --- |
+| [F-01](F-01.md) | Check owners must be step ids | Fixed (7a22f45) | [D-03](../../LESSONS.md#d-03--jochi-owns-the-owner-rule) accepted (D-01 superseded) | [STORY-057](stories/STORY-057.md) |
+| [F-02](F-02.md) | No derived or per-step parameters | Open | | |
+| [F-03](F-03.md) | Review steps need a prompt file each | Open | | F-02 |
+| [F-04](F-04.md) | Checks run inside the agent session, so their writes fail the pass | Confirmed | [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) proposed (resolves D-02) | [WATCH-011](../backlog/WATCH-011.md), F-08 |
+| [F-05](F-05.md) | The dry run does not run check commands | Confirmed | | [WATCH-002](../backlog/WATCH-002.md) |
+| [F-06](F-06.md) | Shared write paths are repeated in every step | Open | | |
+| [F-07](F-07.md) | No run-start hook for preparing the working tree | Confirmed | | |
+| [F-08](F-08.md) | No step type that runs a command without an agent | Open | | F-04 |
+| [F-09](F-09.md) | Repeat detection only compares consecutive failures | Confirmed | | F-10, [WATCH-004](../backlog/WATCH-004.md) |
+| [F-10](F-10.md) | Review sessions use up the pass limit | Confirmed | | F-09 |
+| [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | | |
 
 ## Setup effort (from the trial)
 

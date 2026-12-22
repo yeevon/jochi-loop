@@ -1,6 +1,6 @@
 # Lessons Learned from Live Tests
 
-What live tests taught us, how each problem was fixed, and the architectural decisions behind those fixes. The observations themselves are listed in the [index](README.md). This file keeps the reasoning, so a later change can see why things are the way they are.
+What live tests taught us, how each problem was fixed, and the architectural decisions behind those fixes. The observations themselves are listed in the [index](features/live-test-observations/README.md). This file keeps the reasoning, so a later change can see why things are the way they are.
 
 Add an entry when a live test shows something new, when a fix approach is chosen or rejected, or when a decision changes the runner's contract. Never rewrite an entry once it is recorded: mark it Superseded and link to the entry that replaces it.
 
@@ -10,19 +10,19 @@ What the live tests showed about adopting jochi-loop, as opposed to individual d
 
 ### L-01 · Dry-run success does not mean the checks work
 
-**Source:** [F-05](F-05.md) · 2026-12-22
+**Source:** [F-05](features/live-test-observations/F-05.md) · 2026-12-22
 
 The nine-step goblin-return-rpg workflow passed `--dry-run` cleanly on the first try, but a crashing check or a wrong owner would still have passed. The checks' behavior was found only by running each one by hand. The setup guide should not present a clean dry run as proof that a workflow is ready.
 
 ### L-02 · Wrapping an existing tool exposes rigid contracts
 
-**Source:** [F-01](F-01.md), [F-04](F-04.md) · 2026-12-22
+**Source:** [F-01](features/live-test-observations/F-01.md), [F-04](features/live-test-observations/F-04.md) · 2026-12-22
 
 The trial's only glue code was a 64-line adapter. It existed to rename finding owners to step ids and to perform side effects that the check contract does not cover. When a target repo already has its own checks, the friction shows up where jochi-loop's contracts are stricter than the existing tools, not in workflow authoring itself.
 
 ### L-03 · Setup from the guide works; verbosity is the cost
 
-**Source:** [F-06](F-06.md), [F-02](F-02.md), [F-03](F-03.md) · 2026-12-22
+**Source:** [F-06](features/live-test-observations/F-06.md), [F-02](features/live-test-observations/F-02.md), [F-03](features/live-test-observations/F-03.md) · 2026-12-22
 
 Setup took one pass with no dry-run iterations, and nothing in jochi-loop needed changing to reach a clean dry run. The remaining cost is repetition: shared write paths copied into every step, and one prompt file (or step-id inference) per small variation.
 
@@ -38,7 +38,7 @@ One entry per observation that has been worked on: the options considered, the o
 
 ### F-01 · Check owners must be step ids
 
-**Status:** Fixed in 7a22f45 ([STORY-057](stories/STORY-057.md))
+**Status:** Fixed in 7a22f45 ([STORY-057](features/live-test-observations/stories/STORY-057.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -53,11 +53,18 @@ What remains for the trial: review checks still name `stage-N` explicitly, becau
 
 ## Architectural decisions
 
-Decisions that change or clarify the runner's contract. Each one records its context, the decision, and its consequences.
+Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
+
+| Decision | Issues | Status |
+| --- | --- | --- |
+| [D-01](#d-01--aliases-map-to-step-ids-step-ids-stay-the-only-internal-owner) · Aliases map to step ids | F-01 | Superseded by D-03 |
+| [D-02](#d-02--check-side-effects-remain-undecided) · Check side effects remain undecided | F-04 | Open; D-04 proposed |
+| [D-03](#d-03--jochi-owns-the-owner-rule) · jochi owns the owner rule | F-01 | Accepted |
+| [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · Checks may write; only the runner's check run counts | F-04 | Proposed |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
-**Status:** Superseded by [D-03](#d-03--jochi-owns-the-owner-rule) · **Source:** F-01
+**Status:** Superseded by [D-03](#d-03--jochi-owns-the-owner-rule) · **Issues:** [F-01](features/live-test-observations/F-01.md)
 
 **Context:** Checks that wrap existing tools report findings under their own domain names. The runner's routing, failure identity and state validation all assume that `owner` is a step id.
 
@@ -69,17 +76,17 @@ Decisions that change or clarify the runner's contract. Each one records its con
 
 ### D-02 · Check side effects remain undecided
 
-**Status:** Open · **Source:** [F-04](F-04.md), [WATCH-011](../backlog/WATCH-011.md)
+**Status:** Open, resolution proposed in [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · **Issues:** [F-04](features/live-test-observations/F-04.md) · Related: [WATCH-011](features/backlog/WATCH-011.md)
 
 **Context:** The docs describe checks as read-only judges, but the trial's adapter writes a receipt and a baseline. How writes made by a check are attributed and committed is unspecified.
 
 **Decision:** None yet. Wait for evidence from the first real run before choosing between documenting that checks may write and enforcing that they are read-only.
 
-**Evidence (2026-12-22):** confirmed in run-001, which lost 3 passes. The cause is that the agent runs the check inside its session, so the check's writes count as the agent's writes ([F-04](F-04.md)).
+**Evidence (2026-12-22):** confirmed in run-001, which lost 3 passes. The cause is that the agent runs the check inside its session, so the check's writes count as the agent's writes ([F-04](features/live-test-observations/F-04.md)).
 
 ### D-03 · jochi owns the owner rule
 
-**Status:** Accepted · **Source:** F-01, L-04 · Supersedes D-01
+**Status:** Accepted · **Issues:** [F-01](features/live-test-observations/F-01.md) · Supersedes D-01 · Based on L-04
 
 **Context:** Checks that wrap existing tools report findings under the tools' own names, which are often shared across steps. The runner's routing, failure identity and state validation assume that `owner` is a step id.
 
@@ -96,3 +103,20 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 - Retriggering, tainted-pass filtering and state validation see only step ids and are unchanged.
 - Failure identity is `(owner, label, check)` when a label is present. Findings without a label hash exactly as before, so saved states and existing failure ids stay valid.
 - Misspelling a step id assigns the finding to the active step instead of halting. The cost is bounded by the `repeated` stop.
+
+### D-04 · Checks may write; only the runner's check run counts
+
+**Status:** Proposed · **Issues:** [F-04](features/live-test-observations/F-04.md) · Resolves D-02 when accepted · Based on L-04
+
+**Context:** The agent is told to run the step's check, so a check's writes made during the agent session count as the agent's edits and fail the pass when they fall outside `writes` (F-04, 3 passes lost in run-001). Writes from the runner's own check run are already committed with the pass by `git add -A`, but nothing documents or decides that.
+
+**Decision:**
+- Checks may write. The runner's check run is the authoritative one, and its writes are committed with the pass.
+- An agent runs the check through a jochi wrapper (`tools/jochi-loop --run-check -- <command>`). The wrapper runs the check, passes through its output and exit code, then restores every non-ignored file the check created, changed or deleted, so an agent's check run leaves no trace.
+- The prompt and `jochi-pass` show only the wrapped command. Check authors need no convention or environment variable.
+
+**Consequences:**
+- Checks that write receipts or baselines work unchanged.
+- An agent that runs the bare check command instead of the wrapper hits F-04 again, at today's cost.
+- Not decided here (still WATCH-011): the runner's check run can write to protected paths without being stopped.
+
