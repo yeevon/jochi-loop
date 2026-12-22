@@ -107,8 +107,10 @@ def _validate_finding_list(items, expected_owner, label):
         if not isinstance(reason, str) or not reason.strip():
             raise Stop(f"Invalid state file {STATE}: {label}[{idx}] missing non-empty 'reason'")
         if 'label' in item and item['label'] is not None:
-            if not isinstance(item['label'], str) or not item['label'].strip():
-                raise Stop(f"Invalid state file {STATE}: {label}[{idx}] 'label' must be a non-empty string")
+            if not isinstance(item['label'], str) or not item['label'] or checks.has_whitespace(item['label']):
+                raise Stop(
+                    f"Invalid state file {STATE}: {label}[{idx}] 'label' must be a non-empty string without whitespace"
+                )
         if 'check' in item and item['check'] is not None:
             if not isinstance(item['check'], str) or not item['check'].strip():
                 raise Stop(f"Invalid state file {STATE}: {label}[{idx}] 'check' must be a non-empty string")
@@ -303,8 +305,8 @@ def _clean_pass(state, workflow, step_id):
 
 def _contract_halt(state, step_id, bad_owners, allowed):
     message = (
-        f"Invalid finding owner(s) from step {step_id!r} check: {', '.join(bad_owners)} "
-        f"(allowed owners: {', '.join(allowed)})"
+        f"Invalid finding owner(s) from step {step_id!r} check: {', '.join(map(repr, bad_owners))} "
+        f"(allowed step ids: {', '.join(allowed)}; any other owner must have no whitespace inside)"
     )
     state['steps'][step_id]['findings'] = [{
         'owner': step_id,

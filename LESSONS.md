@@ -38,6 +38,12 @@ When a contract needs a mapping or a convention, jochi defines one fixed rule an
 
 Path enforcement cannot tell who wrote a file during a session. Every command the prompt tells the agent to run (here the step's check) has its writes counted against the agent's `writes`. When jochi asks the agent to run something with side effects, jochi must also undo those side effects; it cannot rely on the command's author to know.
 
+### L-06 · A strict, simple name rule beats guessing intent
+
+**Source:** [F-12](features/live-test-observations/F-12.md), [F-13](features/live-test-observations/F-13.md) · 2026-12-22
+
+Fuzzy matching (ignoring case, collapsing whitespace) tries to guess what a check meant, and every guess needs its own tiebreak. A rule an author can read in one line works better: trim the ends, reject whitespace inside, match exactly. Everything else about a name is the author's choice. This is L-04 applied to syntax.
+
 ## Fix approaches
 
 One entry per observation that has been worked on: the options considered, the one chosen, and why the others were rejected.
@@ -57,6 +63,8 @@ Revised 2026-12-22: the alias design was proposed, then dropped on the principle
 
 Live test (2026-12-22): confirmed on goblin with no-op and stand-in agents, including a forced stage 0 defect routed back upstream through `JOCHI_ANCESTORS` (details in [F-01](features/live-test-observations/F-01.md)). Follow-ups found: [F-12](features/live-test-observations/F-12.md) (a typo of a step id becomes a label), [F-13](features/live-test-observations/F-13.md) (labels are not sanitized), and [F-14](features/live-test-observations/F-14.md) (the `JOCHI_*` variables are missing when the agent runs the check).
 
+Follow-ups fixed in [STORY-059](features/live-test-observations/stories/STORY-059.md) (decision D-05).
+
 What remains for the trial: review checks still name `stage-N` explicitly, because jochi cannot know that a review's findings belong to the stage it reviews. They can read the valid step ids from `JOCHI_ANCESTORS` instead of hard-coding them. The adapter's receipt and baseline writes stay until D-02 is decided.
 
 ### F-04 · Checks run inside the agent session, so their writes fail the pass
@@ -72,6 +80,28 @@ What remains for the trial: review checks still name `stage-N` explicitly, becau
 
 Remaining risk: an agent that ignores the prompt and runs the bare check command hits F-04 again.
 
+### F-12, F-13 · Owner names: typos become labels; labels are not sanitized
+
+**Status:** Fixed in [STORY-059](features/live-test-observations/stories/STORY-059.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Trim the ends of an owner, halt on whitespace inside it, match case-sensitively (D-05) | Chosen | One rule, nothing to configure. Padding (`"a "`) reaches the right step, and a label can no longer hold a newline, so it cannot forge prompt lines. |
+| Halt when a label matches a step id ignoring case and whitespace | Rejected | Guesses intent; step ids that differ only by case would make it ambiguous (L-06). |
+| Silently correct a near match to the step id | Rejected | Same guess, and a wrong guess retriggers the wrong step without telling anyone. |
+| Collapse whitespace and cap label length | Rejected | Rewrites what the check said. Rejecting inner whitespace removes the forging problem; length is the author's choice. |
+
+Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on the active step, by design. The `repeated` stop bounds the cost, and the setup guide's troubleshooting table names the symptom.
+
+### F-14 · The step variables were missing when the agent ran the check
+
+**Status:** Fixed in [STORY-059](features/live-test-observations/stories/STORY-059.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Set `JOCHI_STEP` and `JOCHI_ANCESTORS` for the agent session too | Chosen | The wrapped check inherits them, so both runs of a check see the same values. Nothing for authors to handle. |
+| Document that checks must tolerate the variables' absence | Rejected | A convention every author must know (L-04). |
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -82,6 +112,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-02](#d-02--check-side-effects-remain-undecided) · Check side effects remain undecided | F-04 | Superseded by D-04 |
 | [D-03](#d-03--jochi-owns-the-owner-rule) · jochi owns the owner rule | F-01 | Accepted |
 | [D-04](#d-04--checks-may-write-only-the-runners-check-run-counts) · Checks may write; only the runner's check run counts | F-04 | Accepted |
+| [D-05](#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) · Owner names are trimmed, exact, and have no inner whitespace | F-12, F-13, F-14 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -141,3 +172,22 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 - An agent that runs the bare check command instead of the wrapper hits F-04 again, at today's cost.
 - Not decided here (still WATCH-011): the runner's check run can write to protected paths without being stopped.
 
+### D-05 · Owner names are trimmed, exact, and have no inner whitespace
+
+**Status:** Accepted · **Issues:** [F-12](features/live-test-observations/F-12.md), [F-13](features/live-test-observations/F-13.md), [F-14](features/live-test-observations/F-14.md) · Extends D-03 · Based on L-04, L-06
+
+**Context:** D-03 assigns any owner that is not exactly a step id to the active step. Testing it showed that padding or case differences in a step id silently land on the active step (F-12), that a label with a newline forges lines in the next prompt (F-13), and that `JOCHI_STEP` and `JOCHI_ANCESTORS` were missing when the agent ran the check (F-14).
+
+**Decision:**
+- Leading and trailing whitespace is trimmed from an owner before D-03's rule applies.
+- An owner with whitespace inside it halts the run with `check contract`.
+- Names are case-sensitive and otherwise unrestricted: `test_a`, `test_A`, `test-a` and `test-A` are four different names.
+- This applies to labels too, so a label is a single token: a tool name with spaces (`source coverage`) must be joined (`source-coverage`). Applying the rule only to owners that look like step ids was considered and rejected: step ids cannot contain whitespace, so such a rule would never fire, and labels could again hold newlines that forge prompt lines (F-13).
+- Step ids in `workflow.json` must not contain whitespace.
+- The agent session gets the same `JOCHI_STEP` and `JOCHI_ANCESTORS` as the runner's check run.
+
+**Consequences:**
+- A stored label never contains whitespace; state validation enforces it.
+- A label that was padded before now hashes without the padding, so its failure id changes once. Unpadded labels and unlabeled findings keep their ids.
+- The `check contract` message lists the allowed step ids and the whitespace rule.
+- A case mismatch still becomes a label, by design.

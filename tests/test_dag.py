@@ -392,7 +392,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 'step_a',
                 2,
                 'step_b',
-                'allowed owners: step_a, roster',
+                'allowed step ids: step_a, roster;',
             ),
             (
                 'downstream_owner',
@@ -402,7 +402,17 @@ class CrossStepRetriggerTests(unittest.TestCase):
                 'roster',
                 1,
                 'reviewer',
-                'allowed owners: roster',
+                'allowed step ids: roster;',
+            ),
+            (
+                'owner_with_inner_whitespace',
+                [
+                    {'exit': 1, 'findings': [{'owner': ' test a ', 'check': 'x', 'reason': 'Spaced owner'}]},
+                ],
+                'roster',
+                1,
+                "'test a'",
+                'allowed step ids: roster;',
             ),
         ]
         for label, queue, failing_step, expected_passes, bad_owner, allowed_text in cases:
@@ -445,7 +455,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
         labeled = {'owner': 'lint', 'check': 'style', 'reason': 'Bad style'}
         unowned = {'check': 'style', 'reason': 'Bad style again'}
         other_tool = {'owner': 'review-bot', 'check': 'style', 'reason': 'Bad style'}
-        upstream = {'owner': 'step_a', 'check': 'peer_tag', 'reason': 'Set peer_tag'}
+        upstream = {'owner': ' step_a ', 'check': 'peer_tag', 'reason': 'Set peer_tag'}  # trimmed to step_a
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(
                 tmp, workflow=diamond_workflow(),

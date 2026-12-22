@@ -196,8 +196,8 @@ class Runner:
 
     # Agent and external check execution
 
-    def invoke(self, text, workdir=None):
-        """One fresh, non-resumed agent session; return (final message, timed out).
+    def invoke(self, step_id, text, workdir=None):
+        """One fresh, non-resumed agent session for `step_id`; return (final message, timed out).
 
         Never prints, so it is safe to call from a worker thread. The final message is kept
         for the record only.
@@ -226,6 +226,7 @@ class Runner:
                     cwd=cwd,
                     timeout=self.timeout,
                     capture_output=True,
+                    env=checks.step_env(step_id, self.workflow['ancestors'][step_id]),
                 )
             except FileNotFoundError as exc:
                 if not Path(cwd).is_dir():
@@ -308,7 +309,7 @@ class Runner:
         step = self.workflow['steps_by_id'][step_id]
         self.state['step_id'] = step_id
         self.state['passes'] = passes
-        message, timed_out = self.invoke(self.pass_prompt(step_id))
+        message, timed_out = self.invoke(step_id, self.pass_prompt(step_id))
         if timed_out:
             self.out(f'Pass {passes} ({step_id}) timed out after {self.timeout}s')
         halted, guard_findings, notices = workspace.enforce_paths(
@@ -391,7 +392,7 @@ class Runner:
         def work(step_id):
             copy = workspace.create_copy(self.root, base, run_id, step_id)
             created.append(copy)
-            message, timed_out = self.invoke(prompts[step_id], workdir=copy)
+            message, timed_out = self.invoke(step_id, prompts[step_id], workdir=copy)
             return message, timed_out, copy
 
         with ThreadPoolExecutor(max_workers=len(members)) as pool:

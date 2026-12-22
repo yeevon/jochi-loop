@@ -154,6 +154,9 @@ def load_workflow(root, spec='workflow.json'):
         if not isinstance(raw_step, dict):
             raise Stop(f"Workflow 'steps[{idx}]' must be an object")
         step_id = _require_non_empty_str(raw_step.get('id'), f"Workflow 'steps[{idx}].id'")
+        # Check findings name steps by id, and an owner with whitespace is rejected.
+        if any(ch.isspace() for ch in step_id):
+            raise Stop(f'Step id {step_id!r} must not contain whitespace')
         if step_id in seen_ids:
             raise Stop(f'Duplicate step id in workflow: {step_id!r}')
         seen_ids.add(step_id)

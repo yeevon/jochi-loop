@@ -4,9 +4,11 @@ A step's check is a shell command run in the working directory. Exit code 0 mean
 authoritative; any other exit must print a JSON list of findings on stdout. Output that breaks
 that contract becomes a single `check-output` finding so the run records it instead of crashing.
 
-Owner rule: a finding owned by a step id keeps it; any other owner, or none, belongs to the active
-step, and a non-step-id name is kept as the finding's `label`. Checks read the active step and its
-ancestors from `JOCHI_STEP` and `JOCHI_ANCESTORS` (a JSON list).
+Owner rule: leading and trailing whitespace is trimmed from an owner, and an owner with whitespace
+inside is a contract violation. A finding owned by a step id keeps it; any other owner, or none,
+belongs to the active step, and a non-step-id name is kept as the finding's `label`. Names are
+case-sensitive. Checks, and agent sessions, read the active step and its ancestors from
+`JOCHI_STEP` and `JOCHI_ANCESTORS` (a JSON list).
 """
 import hashlib
 import json
@@ -29,10 +31,19 @@ def failure_id(findings):
     return hashlib.sha256(json.dumps(keys).encode()).hexdigest()[:12]
 
 
+def step_env(step_id, ancestors):
+    """The environment for a step's check and agent session, so both runs of a check see the same values."""
+    return dict(os.environ, JOCHI_STEP=step_id, JOCHI_ANCESTORS=json.dumps(list(ancestors)))
+
+
+def has_whitespace(name):
+    return any(ch.isspace() for ch in name)
+
+
 def run_check(workdir, step, *, timeout, step_ids, ancestors):
     """Run the step's check in `workdir`; return (exit_code, findings). Exit code is authoritative."""
     step_id = step['id']
-    env = dict(os.environ, JOCHI_STEP=step_id, JOCHI_ANCESTORS=json.dumps(list(ancestors)))
+    env = step_env(step_id, ancestors)
     try:
         result = subprocess.run(
             step['check'],
@@ -98,7 +109,10 @@ def parse_check_findings(step_id, returncode, stdout, stderr, *, step_ids):
             return bad_output(f"finding[{idx}] 'owner' must be a non-empty string when present")
         if not isinstance(reason, str) or not reason.strip():
             return bad_output(f"finding[{idx}] missing non-empty 'reason'")
-        if owner in step_ids:
+        if owner is not None:
+            owner = owner.strip()
+        # An owner with inner whitespace stays the owner, so the owner check halts the run on it.
+        if owner in step_ids or (owner is not None and has_whitespace(owner)):
             finding = {'owner': owner, 'reason': reason}
         elif owner is None:
             finding = {'owner': step_id, 'reason': reason}

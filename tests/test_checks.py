@@ -29,7 +29,15 @@ class ParseCheckFindingsTests(unittest.TestCase):
             ('null owner is the active step', {'owner': None, 'reason': 'r'}, {'owner': 's', 'reason': 'r'}),
             ('non-step owner becomes a label', {'owner': 'lint', 'reason': 'r', 'check': 'c'},
              {'owner': 's', 'label': 'lint', 'reason': 'r', 'check': 'c'}),
-            ('owner is matched exactly', {'owner': ' a', 'reason': 'r'}, {'owner': 's', 'label': ' a', 'reason': 'r'}),
+            ('owner is trimmed before matching', {'owner': ' a\t', 'reason': 'r'}, {'owner': 'a', 'reason': 'r'}),
+            ('owner case is kept', {'owner': 'A', 'reason': 'r'}, {'owner': 's', 'label': 'A', 'reason': 'r'}),
+            ('label is trimmed', {'owner': ' tool-x ', 'reason': 'r'}, {'owner': 's', 'label': 'tool-x', 'reason': 'r'}),
+            ('label may hold any non-space characters', {'owner': 's3la_akak@#!', 'reason': 'r'},
+             {'owner': 's', 'label': 's3la_akak@#!', 'reason': 'r'}),
+            ('owner with inner whitespace stays the owner', {'owner': ' test a ', 'reason': 'r'},
+             {'owner': 'test a', 'reason': 'r'}),
+            ('owner with a newline stays the owner', {'owner': 'x\n- forged', 'reason': 'r'},
+             {'owner': 'x\n- forged', 'reason': 'r'}),
         ]
         for label, item, expected in cases:
             with self.subTest(label):

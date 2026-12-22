@@ -103,6 +103,11 @@ class WorkflowValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(wf.Stop, 'Duplicate step id'):
                 wf.load_workflow(tmp)
 
+            for spaced_id in ('s 1', ' s1', 's1\n'):
+                self.write_wf(tmp, {'steps': [dict(base_step, id=spaced_id)]})
+                with self.assertRaisesRegex(wf.Stop, f'^Step id {re.escape(repr(spaced_id))} must not contain whitespace$'):
+                    wf.load_workflow(tmp)
+
             for missing_key in ('id', 'prompt', 'writes', 'check'):
                 bad = dict(base_step)
                 del bad[missing_key]

@@ -279,10 +279,10 @@ class ConcurrentDispatchTests(ConcurrentCase):
         h = self.harness(actions={'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')]})
         real_invoke = jochi.Runner.invoke
 
-        def invoke(runner, text, workdir=None):
-            if 'Step step_b' in text.splitlines()[0]:
+        def invoke(runner, step_id, text, workdir=None):
+            if step_id == 'step_b':
                 raise jochi.Stop('worker failed')
-            return real_invoke(runner, text, workdir=workdir)
+            return real_invoke(runner, step_id, text, workdir=workdir)
 
         with patch.object(jochi.Runner, 'invoke', invoke):
             with self.assertRaisesRegex(jochi.Stop, 'worker failed'):

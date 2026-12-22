@@ -40,7 +40,7 @@ The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, excep
 | `repeated <id>` | The same failure (owner and check, or owner and reason) came back. | Fix the cause (prompt, check, or output), commit it, then `--resume`. Failure memory resets. |
 | `blocked` | An agent wrote a valid `blocked.json`. | Resolve what it names, remove `blocked.json`, commit, then `--resume`. |
 | `checks modified` | An edit touched a protected path or `.jochi/**`; everything was reverted. | Fix the step so it does not need that path (or change `protected`), commit, then `--resume`. |
-| `check contract` | A check named a step id that is neither the active step nor one of its ancestors (a sibling or downstream step). | Fix the check script, commit, then `--resume`. |
+| `check contract` | A check named a step id that is neither the active step nor one of its ancestors (a sibling or downstream step), or an owner with whitespace inside it. | Fix the check script, commit, then `--resume`. |
 | `main tree modified` | With `--max-workers` above 1, something changed the main tree during a batch. | Inspect, fix the cause, then `--resume`. |
 | Leftover uncommitted files after a killed run | The runner was killed between a pass and its commit. | Discard the leftovers (`git status`, `git restore`, `git clean`), then `--resume`. A dirty tree is refused. |
 
@@ -124,7 +124,7 @@ The check command's **exit code is authoritative**: `0` passes the step, anythin
 [{"owner": "summary", "check": "length", "reason": "Summary is empty"}]
 ```
 
-- `owner` (optional non-empty string): who must fix it. The runner assigns every finding by one fixed rule:
+- `owner` (optional non-empty string): who must fix it. Leading and trailing whitespace is trimmed; whitespace inside an owner (`test a`) halts the run (`check contract`). An owner, and so a label, is a single token: a tool name with spaces must be joined (`source-coverage`). Names are case-sensitive and otherwise free: `test_a`, `test_A`, `test-a` and `test-A` are four different names. The runner assigns every finding by one fixed rule:
   - the active step's id, or one of its ancestors' ids: that step fixes it (an ancestor is retriggered);
   - any other step id (a sibling or downstream step): the run halts (`check contract`);
   - any other name, such as the tool or rule that reported it, or no `owner` at all: the active step fixes it, and the name is kept as the finding's label, shown to the next pass as `<step> (<name>)`.
@@ -133,7 +133,7 @@ The check command's **exit code is authoritative**: `0` passes the step, anythin
 
 **Checks may write files** (receipts, baselines, reports). Only the runner's own check run counts: whatever it writes is committed with the pass, without a `writes` check. The agent's prompt shows the check as `tools/jochi-loop --run-check '<check>'`, which runs the check at the repository root, passes through its output and exit code, and then undoes every non-ignored file the check created, changed, or deleted, so the agent's own check runs never fail its pass.
 
-Every check runs with `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a JSON list of its ancestors' ids, in topological order) in its environment, so a check can route a finding upstream without hard-coding step ids.
+Every check and every agent session runs with `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a JSON list of its ancestors' ids, in topological order) in its environment, so a check can route a finding upstream without hard-coding step ids, and it sees the same values whether the runner or the agent runs it. Step ids must not contain whitespace.
 - Output that is empty, not JSON, not a non-empty list, or has malformed items becomes one `check-output` finding owned by the active step, with stdout/stderr snippets. A check that exceeds `--timeout` becomes a `timeout` finding.
 
 ### Blockers

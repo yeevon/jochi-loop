@@ -36,9 +36,9 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-09](F-09.md) | Repeat detection only compares consecutive failures | Confirmed | | F-10, [WATCH-004](../backlog/WATCH-004.md) |
 | [F-10](F-10.md) | Review sessions use up the pass limit | Confirmed | | F-09 |
 | [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | | F-01 |
-| [F-12](F-12.md) | A typo of a step id becomes a label instead of halting | Confirmed | follow-up to D-03 | F-01 |
-| [F-13](F-13.md) | Finding labels are not sanitized | Confirmed | follow-up to D-03 | F-01 |
-| [F-14](F-14.md) | JOCHI_STEP and JOCHI_ANCESTORS exist only in the runner's check run | Confirmed | follow-up to D-03 | F-01, F-04 |
+| [F-12](F-12.md) | A typo of a step id becomes a label instead of halting | Fixed (STORY-059) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01 |
+| [F-13](F-13.md) | Finding labels are not sanitized | Fixed (STORY-059) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01 |
+| [F-14](F-14.md) | JOCHI_STEP and JOCHI_ANCESTORS exist only in the runner's check run | Fixed (STORY-059) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01, F-04 |
 
 ## Setup effort (from the trial)
 

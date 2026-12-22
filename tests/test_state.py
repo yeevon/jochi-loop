@@ -146,7 +146,9 @@ class ValidationTests(unittest.TestCase):
             ('finding blank check', step('step_a', findings=[{'owner': 'step_a', 'reason': 'r', 'check': ' '}]), None,
              INVALID + f"{sa}.findings[0] 'check' must be a non-empty string"),
             ('finding blank label', step('step_a', findings=[{'owner': 'step_a', 'label': '', 'reason': 'r'}]), None,
-             INVALID + f"{sa}.findings[0] 'label' must be a non-empty string"),
+             INVALID + f"{sa}.findings[0] 'label' must be a non-empty string without whitespace"),
+            ('finding spaced label', step('step_a', findings=[{'owner': 'step_a', 'label': 'a b', 'reason': 'r'}]), None,
+             INVALID + f"{sa}.findings[0] 'label' must be a non-empty string without whitespace"),
             ('retrigger_findings not list', step('step_a', retrigger_findings={}), None,
              INVALID + f'{sa}.retrigger_findings must be a list'),
             ('history not list', step('step_a', attempt_history={}), None,
@@ -292,8 +294,8 @@ class TransitionTests(unittest.TestCase):
     def test_invalid_owners_halt_with_a_check_contract_notice(self):
         outcome, log_failure, notice = self.apply(check=[f('step_a'), f('ghost'), f('roster'), f('ghost')])
         self.assertEqual(notice, (
-            "Invalid finding owner(s) from step 'reviewer' check: ghost "
-            '(allowed owners: reviewer, roster, step_a, step_b)'
+            "Invalid finding owner(s) from step 'reviewer' check: 'ghost' "
+            '(allowed step ids: reviewer, roster, step_a, step_b; any other owner must have no whitespace inside)'
         ))
         self.assertEqual((outcome, log_failure), ('check-contract', f'check-contract ({notice})'))
         self.assertEqual(self.state['stop_reason'], 'check contract')

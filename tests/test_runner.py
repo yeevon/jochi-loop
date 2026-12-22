@@ -252,6 +252,42 @@ class CheckSideEffectTests(unittest.TestCase):
             self.assertEqual(h.git('show', f"{state['branch']}:receipts/step1.txt"), 'run\n')
             self.assertEqual(h.git('status', '--porcelain'), '')
 
+    def test_agent_check_run_sees_the_same_step_variables_as_the_runner_check_run(self):
+        # F-14: the agent session carries JOCHI_STEP and JOCHI_ANCESTORS, so the wrapped check it runs
+        # reads the same values as the runner's own check run.
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'env.log'
+            check = f'{sys.executable} checks/env.py {log}'
+            agent_command = f"{shlex.quote(str(jochi.CLI))} --run-check {shlex.quote(check)}"
+            workflow = {
+                'parameters': ['item'],
+                'protected': list(PROTECTED),
+                'steps': [
+                    {'id': 'step1', 'prompt': 'prompts/step1.md', 'writes': ['out/{item}/one.json'], 'check': check},
+                    {'id': 'step2', 'prompt': 'prompts/step1.md', 'writes': ['out/{item}/two.json'], 'check': check,
+                     'after': ['step1']},
+                ],
+            }
+            env_check = (
+                'import os, sys\n'
+                "with open(sys.argv[1], 'a', encoding='utf-8') as log:\n"
+                "    log.write(os.environ['JOCHI_STEP'] + ' ' + os.environ['JOCHI_ANCESTORS'] + '\\n')\n"
+            )
+            h = RepoHarness(
+                tmp, workflow=workflow, files={'checks/env.py': env_check},
+                actions=[
+                    {'write': {'out/alpha/one.json': {'ok': True}}, 'run': [agent_command]},
+                    {'write': {'out/alpha/two.json': {'ok': True}}, 'run': [agent_command]},
+                ],
+            )
+            state = h.run(limit=2)
+            self.assertEqual(state['stop_reason'], 'complete')
+            h.assert_runner_commits(state)
+            self.assertEqual(
+                log.read_text(encoding='utf-8').splitlines(),
+                ['step1 []', 'step1 []', 'step2 ["step1"]', 'step2 ["step1"]'],
+            )
+
     def test_run_check_cli_runs_at_the_root_and_passes_output_and_exit_code_through(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp)
