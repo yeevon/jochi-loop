@@ -68,8 +68,9 @@ def _remove_empty_parents(root, target):
 def revert_paths(workdir, paths):
     """Restore tracked paths from HEAD and delete (and unstage) paths HEAD does not have."""
     root = Path(workdir)
-    head_tracked = set(git(root, 'ls-tree', '-r', '--name-only', 'HEAD', check=False).splitlines())
-    staged = set(git(root, 'ls-files', check=False).splitlines())
+    # -z: without it git quotes unusual names (non-ASCII, quotes, backslashes), so they never match.
+    head_tracked = set(filter(None, git(root, 'ls-tree', '-r', '-z', '--name-only', 'HEAD', check=False).split('\0')))
+    staged = set(filter(None, git(root, 'ls-files', '-z', check=False).split('\0')))
     untracked = [p for p in paths if p not in head_tracked]
     tracked = [p for p in paths if p in head_tracked]
     # Longest first so nested entries go before their parents.

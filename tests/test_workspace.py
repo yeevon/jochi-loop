@@ -74,6 +74,21 @@ class RevertPathsTests(unittest.TestCase):
             self.assertEqual((root / 'checks/verify.py').read_text(encoding='utf-8'), 'pass\n')
             self.assertEqual(workspace.changed_paths(root), [])
 
+    def test_tracked_files_with_names_git_quotes_are_restored_not_deleted(self):
+        # F-15: git quotes these names unless asked for NUL-separated output, so they looked untracked.
+        names = ['ação.txt', 'Дом.txt', 'say "hi".txt', 'back\\slash.txt']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(tmp, {name: 'head\n' for name in names})
+            for name in names:
+                (root / name).write_text('changed\n', encoding='utf-8')
+            (root / 'nova-é.txt').write_text('new\n', encoding='utf-8')
+            workspace.git(root, 'add', 'nova-é.txt')
+            workspace.revert_paths(root, [*names, 'nova-é.txt'])
+            for name in names:
+                self.assertEqual((root / name).read_text(encoding='utf-8'), 'head\n', name)
+            self.assertFalse((root / 'nova-é.txt').exists())
+            self.assertEqual(workspace.changed_paths(root), [])
+
     def test_staged_untracked_file_is_unstaged_and_deleted(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = init_repo(tmp)
@@ -239,6 +254,17 @@ class EnforcePathsTests(unittest.TestCase):
             self.assertEqual(notices, ['Reverted paths outside step s: stray.txt'])
             self.assertTrue((root / 'out/a.json').is_file())
             self.assertFalse((root / 'stray.txt').exists())
+
+    def test_outside_writes_edit_to_a_non_ascii_tracked_file_is_reverted_not_deleted(self):
+        # F-15: the writes guard shares revert_paths; the deletion would have been committed with the pass.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(tmp, {'ação.txt': 'head\n'})
+            (root / 'ação.txt').write_text('agent\n', encoding='utf-8')
+            reason, findings, notices = workspace.enforce_paths(root, 's', WRITES, PROTECTED)
+            self.assertIsNone(reason)
+            self.assertEqual(findings[0]['reason'], 'Wrote outside writable paths: ação.txt')
+            self.assertEqual((root / 'ação.txt').read_text(encoding='utf-8'), 'head\n')
+            self.assertEqual(workspace.changed_paths(root), [])
 
     def test_only_writable_changes_produce_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -104,6 +104,16 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 | Set `JOCHI_STEP` and `JOCHI_ANCESTORS` for the agent session too | Chosen | The wrapped check inherits them, so both runs of a check see the same values. Nothing for authors to handle. |
 | Document that checks must tolerate the variables' absence | Rejected | A convention every author must know (L-04). |
 
+### F-15 · Restoring deletes tracked files whose names git quotes
+
+**Status:** Fixed (uncommitted)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Read `ls-tree` and `ls-files` with `-z` | Chosen | Two lines; matches how `changed_paths` already reads git output. Covers non-ASCII names and names with quotes, backslashes or control characters. |
+| Refuse to run on a dirty tree | Rejected | The runner already does. The bug happens mid-pass, when the tree is dirty by design. |
+| Ask target repos to avoid unusual file names, or set `core.quotepath=false` | Rejected | A rule for authors (L-04), and `core.quotepath=false` still quotes names with quotes, backslashes or control characters. |
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.

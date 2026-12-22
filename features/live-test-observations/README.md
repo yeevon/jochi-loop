@@ -39,7 +39,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-12](F-12.md) | A typo of a step id becomes a label instead of halting | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01 |
 | [F-13](F-13.md) | Finding labels are not sanitized | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01 |
 | [F-14](F-14.md) | JOCHI_STEP and JOCHI_ANCESTORS exist only in the runner's check run | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01, F-04 |
-| [F-15](F-15.md) | Restoring after a check deletes tracked files with non-ASCII names | Confirmed | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04 |
+| [F-15](F-15.md) | Restoring after a check deletes tracked files with non-ASCII names | Fixed (uncommitted) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04 |
 | [F-16](F-16.md) | A check killed mid-run leaves its writes behind | Confirmed | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04 |
 | [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Confirmed | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04 |
 
