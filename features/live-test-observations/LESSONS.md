@@ -38,7 +38,7 @@ One entry per observation that has been worked on: the options considered, the o
 
 ### F-01 · Check owners must be step ids
 
-**Status:** Implemented on branch `test-observation`, not committed
+**Status:** Fixed in 7a22f45 ([STORY-057](stories/STORY-057.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -74,6 +74,8 @@ Decisions that change or clarify the runner's contract. Each one records its con
 **Context:** The docs describe checks as read-only judges, but the trial's adapter writes a receipt and a baseline. How writes made by a check are attributed and committed is unspecified.
 
 **Decision:** None yet. Wait for evidence from the first real run before choosing between documenting that checks may write and enforcing that they are read-only.
+
+**Evidence (2026-12-22):** confirmed in run-001, which lost 3 passes. The cause is that the agent runs the check inside its session, so the check's writes count as the agent's writes ([F-04](F-04.md)).
 
 ### D-03 · jochi owns the owner rule
 

@@ -1,6 +1,6 @@
 # STORY-057 · jochi owns the finding-owner rule
 
-**Implemented** (not committed) · Origin: [F-01](../F-01.md) · Decision: [D-03](../LESSONS.md#d-03--jochi-owns-the-owner-rule)
+**Implemented** (7a22f45) · Origin: [F-01](../F-01.md) · Decision: [D-03](../LESSONS.md#d-03--jochi-owns-the-owner-rule)
 
 A check that wraps an existing tool can pass the tool's own owner names through without an adapter. jochi assigns every finding by one fixed rule, with nothing for the workflow author to configure.
 

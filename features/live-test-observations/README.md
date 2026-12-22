@@ -6,7 +6,7 @@ Issues observed while using jochi-loop on a real target repo. Source: the live f
 
 Set up a stages 0 to 4 workflow in `goblin-return-rpg` on branch `jochi-loop`, leaving the Ralph loop and its skills untouched, to compare results with Ralph and to find what makes jochi-loop harder to adopt than it should be. Both projects are ours, so each item is a candidate fix in this repo. Started 2026-12-22.
 
-- Dry run only until the owner approves a real run (a real run spends agent quota).
+- Dry runs and a no-op trial first, then three real runs on day 1 (run-001 to run-003, 20-pass limit) after the owner approved spending agent quota.
 - Only friction caused by jochi-loop itself is logged. Problems from how the target repo is set up are left out.
 
 Lessons learned, fix approaches, and architectural decisions from these tests are in [LESSONS.md](LESSONS.md).
@@ -23,19 +23,30 @@ Items stay here as observations. They are not stories: pick one up only when the
 
 | ID | Observation | Status | Related |
 | --- | --- | --- | --- |
-| [F-01](F-01.md) | Check owners must be step ids | Open | [WATCH-003](../backlog/WATCH-003.md) |
+| [F-01](F-01.md) | Check owners must be step ids | Fixed (7a22f45) | [STORY-057](stories/STORY-057.md) |
 | [F-02](F-02.md) | No derived or per-step parameters | Open | |
 | [F-03](F-03.md) | Review steps need a prompt file each | Open | F-02 |
-| [F-04](F-04.md) | Checks with side effects | Open | [WATCH-011](../backlog/WATCH-011.md) |
+| [F-04](F-04.md) | Checks run inside the agent session, so their writes fail the pass | Confirmed | [WATCH-011](../backlog/WATCH-011.md), F-08 |
 | [F-05](F-05.md) | The dry run does not run check commands | Confirmed | [WATCH-002](../backlog/WATCH-002.md) |
 | [F-06](F-06.md) | Shared write paths are repeated in every step | Open | |
+| [F-07](F-07.md) | No run-start hook for preparing the working tree | Confirmed | |
+| [F-08](F-08.md) | No step type that runs a command without an agent | Open | F-04 |
+| [F-09](F-09.md) | Repeat detection only compares consecutive failures | Confirmed | F-10, [WATCH-004](../backlog/WATCH-004.md) |
+| [F-10](F-10.md) | Review sessions use up the pass limit | Confirmed | F-09 |
+| [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | |
 
 ## Setup effort (from the trial)
 
-One pass and no dry-run iterations. Files added in the target repo: `workflow.json` (9 steps, 134 lines), five stage prompts and one shared review prompt (18 to 23 lines each), and one adapter script `jochi/checks/adapter.py` (64 lines). The adapter exists only to re-own findings from skill names to step ids and to run receipt and baseline side effects (F-01, F-04). Nothing in jochi-loop needed changing to get a clean dry run.
+The first setup took one pass and no dry-run iterations, but it needed four more adapter changes before a run got past stage 0 and into stage 1 (F-04, F-07, and a goblin-side source digest check). Files added in the target repo: `workflow.json` (9 steps, 136 lines), five stage prompts and one shared review prompt (18 to 23 lines each), and one adapter script `jochi/checks/adapter.py` (72 lines). The adapter exists only to re-own findings from skill names to step ids, seal the plan baseline, and create the revision folder (F-01, F-04, F-07). Nothing in jochi-loop needed changing to get a clean dry run.
 
 ## Run results
 
-No-op agent trial in a throwaway clone: the run stopped as `repeated` at stage-0 after 2 passes, with one commit per pass and one progress line per pass. The adapter's findings were accepted as valid owners. This exercises the failure path only; the success path, including check-made writes (F-04), is untested until a real run.
+No-op agent trial in a throwaway clone: the run stopped as `repeated` at stage-0 after 2 passes, with one commit per pass and one progress line per pass. The adapter's findings were accepted as valid owners. This exercised the failure path only.
 
-To be filled in after a real run: passes per stage, stop reasons, findings that repeated, and the comparison with Ralph's day 1 results.
+Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 check changed between runs, so the runs are not like for like.
+
+- **run-001 (revision r14):** stopped as `blocked` after 1 pass, then as `repeated` at stage 0 after 3 more passes. The stage 0 plan passed its check each time. Passes were lost to the revision folder not existing (F-07) and to check-made writes counted as path violations (F-04).
+- **run-002 (r15):** stage 0 passed in 1 pass. Stage 1 stopped as `repeated` after 2 passes: the plan's source field held a path instead of the SHA-256, which the goblin stage 0 check does not catch. This is a goblin-side gap, worked around in the adapter. The stage-1 agent identified the defect but could not send it upstream (F-11).
+- **run-003 (r16):** stage 0 passed in 1 pass. Stage 1 then alternated with review-1 until the pass limit: stage-1 ran 9 times (its check passed on 8), and review-1 ran 10 times and failed every time. The reviewer's failure ids cycled but never repeated twice in a row (F-09). Stages 2 to 4 were never reached.
+
+Comparison with Ralph on day 1: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run has passed a stage review yet. Pass counts are not comparable because jochi counts each review as a pass (F-10).
