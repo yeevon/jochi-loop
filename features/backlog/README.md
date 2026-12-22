@@ -15,3 +15,6 @@ Known edge cases, design trade-offs, and potential risks identified during story
 | [WATCH-007 · An interrupted or failing concurrent batch waits for in-flight agent sessions](WATCH-007.md) | Interrupt or worker error waits up to `--timeout` for sibling sessions, spending quota | Feature 04 (`STORY-049`) | Watching |
 | [WATCH-008 · An agent that deletes the run branch during a concurrent batch crashes the runner](WATCH-008.md) | Restoring the main tree fails with a raw git error and strands the repo on the agent's branch | Feature 04 (BUG-016 review) | Watching |
 | [WATCH-009 · The `main tree modified` notice omits files changed by an agent's stray commits](WATCH-009.md) | Notice names commit subjects only; protected edits made through a commit are not flagged | Feature 04 (BUG-016 review) | Watching |
+| [WATCH-010 · Protected Unicode filename deletion](WATCH-010.md) | A protected file with a Unicode name may be deleted; violates the no-data-loss guarantee | External review | Watching |
+| [WATCH-011 · Check-command side effects](WATCH-011.md) | Test suites and build tools may create or modify files; check contract undecided | External review | Watching |
+| [WATCH-012 · Agent-generated commits](WATCH-012.md) | Agents commit during passes; existing commit audit mitigates, runtime fix not urgent | External review | Watching |
