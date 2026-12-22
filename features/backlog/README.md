@@ -18,3 +18,10 @@ Known edge cases, design trade-offs, and potential risks identified during story
 | [WATCH-010 · Protected Unicode filename deletion](WATCH-010.md) | A protected file with a Unicode name may be deleted; violates the no-data-loss guarantee | External review | Watching |
 | [WATCH-011 · Check-command side effects](WATCH-011.md) | Test suites and build tools may create or modify files; check contract undecided | External review | Watching |
 | [WATCH-012 · Agent-generated commits](WATCH-012.md) | Agents commit during passes; existing commit audit mitigates, runtime fix not urgent | External review | Watching |
+| [WATCH-013 · Agent-generated check script reliability](WATCH-013.md) | Can an agent reliably generate effective check scripts? | Evaluation question | Watching |
+| [WATCH-014 · Check comprehensiveness versus restrictiveness](WATCH-014.md) | Are checks sufficiently comprehensive without being overly restrictive? | Evaluation question | Watching |
+| [WATCH-015 · Failure feedback context](WATCH-015.md) | Does failure feedback provide enough context for meaningful corrections? | Evaluation question | Watching |
+| [WATCH-016 · Upstream retrigger value versus rework](WATCH-016.md) | Does upstream retriggering improve results without excessive rework? | Evaluation question | Watching |
+| [WATCH-017 · Fresh-session continuity](WATCH-017.md) | Can fresh agent sessions maintain continuity across complex tasks? | Evaluation question | Watching |
+| [WATCH-018 · Concurrent execution efficiency](WATCH-018.md) | Does concurrent execution deliver meaningful efficiency gains? | Evaluation question | Watching |
+| [WATCH-019 · Comparison with a conventional Ralph loop](WATCH-019.md) | Does Jochi Loop improve outcomes compared with a conventional Ralph loop? | Evaluation question | Watching |
