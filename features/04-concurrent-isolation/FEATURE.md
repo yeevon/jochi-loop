@@ -52,3 +52,6 @@ Running multiple agents concurrently in one shared working tree breaks path enfo
 | [BUG-010 · A valid `blocked.json` behind an earlier `repeated` stop in the same batch is committed but never reported](bugs/BUG-010.md) | Medium | Fixed |
 | [BUG-011 · `--dry-run` skips the tracked-executable check that a concurrent run enforces](bugs/BUG-011.md) | Low | Fixed |
 | [BUG-012 · Orphaned working copies are not pruned when a killed concurrent run is resumed with `--max-workers 1`](bugs/BUG-012.md) | Low | Fixed |
+| [BUG-013 · Agent edits to the main tree during a concurrent batch bypass path enforcement](bugs/BUG-013.md) | High | Open |
+| [BUG-014 · Gitignored step outputs pass in single-tree mode but never leave an isolated working copy](bugs/BUG-014.md) | Medium | Open |
+| [BUG-015 · Working-copy cleanup runs a repository-wide `git worktree prune`, dropping the user's own worktrees](bugs/BUG-015.md) | Medium | Open |
