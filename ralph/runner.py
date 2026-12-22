@@ -691,8 +691,21 @@ class Runner:
             log_failure = 'blocked'
         else:
             check_rc, check_findings = self.run_check(step)
-            all_findings = guard_findings + check_findings
-            if not all_findings:
+            if guard_findings:
+                # Tainted pass: never retrigger upstream steps; record self-owned findings on active step only.
+                self_findings = guard_findings + [f for f in check_findings if f['owner'] == step_id]
+                step_state['status'] = 'needs_retry'
+                step_state['findings'] = self_findings
+                self_fid = failure_id(self_findings)
+                if self_fid == step_state['last_failure']:
+                    state['stop_reason'] = f'repeated {self_fid}'
+                else:
+                    step_state['last_failure'] = self_fid
+                outcome = self_fid
+                log_failure = self_fid
+            elif not check_findings:
+                for anc in self.workflow['ancestors'][step_id]:
+                    state['steps'][anc]['retrigger_failures'].pop(step_id, None)
                 step_state['status'] = 'passed'
                 step_state['findings'] = []
                 step_state['retrigger_findings'] = []
@@ -700,15 +713,81 @@ class Runner:
                 outcome = 'pass'
                 log_failure = None
             else:
-                step_state['status'] = 'needs_retry'
-                step_state['findings'] = all_findings
-                self_fid = failure_id(all_findings)
-                if self_fid == step_state['last_failure']:
-                    state['stop_reason'] = f'repeated {self_fid}'
+                allowed_list = [step_id, *self.workflow['ancestors'][step_id]]
+                allowed_set = set(allowed_list)
+                bad_owners = list(dict.fromkeys(
+                    f['owner'] for f in check_findings if f['owner'] not in allowed_set
+                ))
+                if bad_owners:
+                    bad_display = ', '.join(bad_owners)
+                    allowed_display = ', '.join(allowed_list)
+                    contract_msg = (
+                        f"Invalid finding owner(s) from step {step_id!r} check: {bad_display} "
+                        f'(allowed owners: {allowed_display})'
+                    )
+                    self.out(contract_msg)
+                    step_state['findings'] = [{
+                        'owner': step_id,
+                        'check': 'check-contract',
+                        'reason': contract_msg,
+                    }]
+                    state['stop_reason'] = 'check contract'
+                    outcome = 'check-contract'
+                    log_failure = f'check-contract ({contract_msg})'
                 else:
-                    step_state['last_failure'] = self_fid
-                outcome = self_fid
-                log_failure = self_fid
+                    by_owner = {}
+                    for item in check_findings:
+                        by_owner.setdefault(item['owner'], []).append(item)
+                    for anc in self.workflow['ancestors'][step_id]:
+                        if anc not in by_owner:
+                            state['steps'][anc]['retrigger_failures'].pop(step_id, None)
+
+                    upstream_owners = [
+                        anc for anc in self.workflow['ancestors'][step_id] if anc in by_owner
+                    ]
+                    self_findings = by_owner.get(step_id, [])
+                    pass_failure = failure_id(check_findings)
+                    outcome = pass_failure
+                    log_failure = pass_failure
+
+                    if not upstream_owners:
+                        step_state['status'] = 'needs_retry'
+                        step_state['findings'] = self_findings
+                        self_fid = failure_id(self_findings)
+                        state['step_id'] = self.next_ready_step()
+                        if self_fid == step_state['last_failure']:
+                            state['stop_reason'] = f'repeated {self_fid}'
+                        else:
+                            step_state['last_failure'] = self_fid
+                    else:
+                        invalidated = set()
+                        for upstream in upstream_owners:
+                            invalidated.update(self.workflow['descendants'][upstream])
+                        upstream_set = set(upstream_owners)
+
+                        for upstream in upstream_owners:
+                            up_state = state['steps'][upstream]
+                            up_state['status'] = 'needs_retry'
+                            up_state['retrigger_findings'] = by_owner[upstream]
+                            up_state['findings'] = []
+                            up_state['last_failure'] = None
+
+                        for dep_id in self.workflow['order']:
+                            if dep_id not in invalidated or dep_id in upstream_set:
+                                continue
+                            dep_state = state['steps'][dep_id]
+                            if dep_id == step_id and self_findings:
+                                dep_state['status'] = 'needs_retry'
+                                dep_state['findings'] = self_findings
+                            else:
+                                dep_state['status'] = 'pending'
+                                dep_state['findings'] = []
+                                dep_state['retrigger_findings'] = []
+                                dep_state['last_failure'] = None
+
+                        state['step_id'] = self.next_ready_step()
+                        for upstream in upstream_owners:
+                            state['steps'][upstream]['retrigger_failures'][step_id] = failure_id(by_owner[upstream])
 
         exit_code = check_rc if check_rc else (0 if outcome == 'pass' else 1)
         step_state['attempt_history'].append({
