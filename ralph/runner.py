@@ -25,6 +25,7 @@ from ralph.workflow import (
     Stop,
     concurrent_groups,
     load_workflow,
+    matches_any,
     normalize_workflow_ref,
     parse_params,
     refuse_overlapping_writes,
@@ -34,7 +35,7 @@ from ralph.workflow import (
 
 RUNNER_PROTECTED = ('.ralph/**', '.ralph')
 COMMON_WRITES = ('blocked.json',)
-HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract')
+HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-modified')
 DEFAULT_LIMIT = 20
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 
@@ -130,6 +131,7 @@ class Runner:
     def _check_concurrency(self, resolved):
         if self.max_workers > 1:
             refuse_overlapping_writes(resolved, exempt=COMMON_WRITES)
+            workspace.refuse_ignored_outputs(self.root, resolved['steps'])
 
     def _require_tracked_agent_executable(self, agent_name, entry):
         """Refuse an agent executable under `{workdir}` that a fresh working copy would not contain."""
@@ -319,7 +321,7 @@ class Runner:
         created = []
         try:
             results = self.dispatch(members, base, prompts, created)
-            discard = False
+            discard = self.refuse_main_tree_edits()
             for step_id, passes in members:
                 message, timed_out, copy = results[step_id]
                 if discard:
@@ -339,6 +341,25 @@ class Runner:
         finally:
             for copy in created:
                 workspace.remove_copy(self.root, copy)
+
+    def refuse_main_tree_edits(self):
+        """Revert and report edits an agent made straight to the main tree during a batch.
+
+        The main tree is clean when a batch starts and nothing is copied back before results
+        are applied, so any change is unattributable to one step. Returns whether the batch
+        must be discarded.
+        """
+        stray = workspace.changed_paths(self.root)
+        if not stray:
+            return False
+        workspace.revert_paths(self.root, stray)
+        protected = [p for p in stray if matches_any(p, self.protected_globs())]
+        self.out(
+            'Reverted edits made to the main tree during the batch: ' + ', '.join(stray)
+            + (f" (protected: {', '.join(protected)})" if protected else '')
+        )
+        self.state['stop_reason'] = 'main tree modified'
+        return True
 
     def dispatch(self, members, base, prompts, created):
         """Run every member's agent session on a thread pool; return {step_id: (message, timed_out, copy)}.

@@ -407,7 +407,7 @@ def _glob_segments(pattern):
     return collapsed
 
 
-def _has_wildcard(segment):
+def has_wildcard(segment):
     return any(char in segment for char in '*?[')
 
 
@@ -422,13 +422,13 @@ def writes_may_overlap(first, second):
         if len(a) != len(b):
             return False
         return not any(
-            not _has_wildcard(x) and not _has_wildcard(y) and x != y for x, y in zip(a, b)
+            not has_wildcard(x) and not has_wildcard(y) and x != y for x, y in zip(a, b)
         )
 
     def literal_prefix(segments):
         prefix = []
         for segment in segments:
-            if _has_wildcard(segment):
+            if has_wildcard(segment):
                 break
             prefix.append(segment)
         return prefix

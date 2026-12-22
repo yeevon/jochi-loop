@@ -370,6 +370,79 @@ class WorkingCopyTests(unittest.TestCase):
         workspace.remove_copy(self.root, copy)
         workspace.remove_copy(self.root, self.temp_dir / 'ralph-never-created')
 
+    def test_a_user_worktree_with_a_missing_directory_keeps_its_registration(self):
+        # BUG-015: only `ralph-*` copies may be unregistered, never a user's moved worktree.
+        mine = Path(self.tmp.name).resolve() / 'mine'
+        workspace.git(self.root, 'worktree', 'add', '--detach', str(mine), self.base)
+        moved = mine.with_name('mine-moved')
+        mine.rename(moved)
+        copy = self.new_copy()
+        workspace.remove_copy(self.root, copy)
+        workspace.prune_copies(self.root)
+        self.assertIn(mine, self.registered())
+        moved.rename(mine)
+        self.assertEqual(workspace.git(mine, 'status', '--porcelain'), '')
+
+    def test_orphaned_copies_are_removed_whether_or_not_their_directory_survived(self):
+        # BUG-015
+        kept = workspace.create_copy(self.root, self.base, 'run-001', 'kept')
+        deleted = workspace.create_copy(self.root, self.base, 'run-001', 'deleted')
+        subprocess.run(['rm', '-rf', str(deleted)], check=True)
+        workspace.prune_copies(self.root)
+        self.assertFalse(kept.exists())
+        self.assertEqual(self.registered(), [])
+
+    def test_refuse_ignored_outputs_names_the_step_and_skips_wildcards(self):
+        # BUG-014
+        (self.root / '.gitignore').write_text('out/ignored.json\nbuild/\n', encoding='utf-8')
+        steps = [{'id': 'ok', 'writes': ['out/ok.json', 'build/*.json']}]
+        workspace.refuse_ignored_outputs(self.root, steps)
+        for glob in ('out/ignored.json', 'build/x.json'):
+            with self.assertRaisesRegex(workspace.Stop, rf"Step 'bad' writes '{glob}'.*ignored files"):
+                workspace.refuse_ignored_outputs(self.root, [{'id': 'bad', 'writes': [glob]}])
+
+    def test_ignored_build_artifacts_under_writes_are_a_capped_notice_not_a_halt(self):
+        # BUG-014: agents leave caches under broad `writes`; the step's real edits still copy back.
+        (self.root / '.gitignore').write_text('__pycache__/\n*.log\n', encoding='utf-8')
+        workspace.git(self.root, 'add', '-A')
+        workspace.git(self.root, 'commit', '-q', '-m', 'ignore caches')
+        self.base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+        copy = self.new_copy()
+        (copy / 'out').mkdir()
+        (copy / 'out/a.json').write_text('{}', encoding='utf-8')
+        (copy / 'out/__pycache__').mkdir()
+        for i in range(200):
+            (copy / f'out/__pycache__/m{i}.pyc').write_bytes(b'\0')
+        for i in range(12):
+            (copy / f'out/run{i:02d}.log').write_text('x', encoding='utf-8')
+        (copy / 'elsewhere.log').write_text('x', encoding='utf-8')
+        halted, findings, notices = workspace.enforce_copy_paths(
+            copy, self.root, self.base, 'coder', ('out/**', 'blocked.json'), PROTECTED
+        )
+        self.assertEqual((halted, findings), (None, []))
+        self.assertEqual((self.root / 'out/a.json').read_text(encoding='utf-8'), '{}')
+        self.assertFalse((self.root / 'out/__pycache__').exists())
+        self.assertEqual(len(notices), 1)
+        self.assertIn('Not copied back from step coder (gitignored): out/__pycache__/', notices[0])
+        self.assertTrue(notices[0].endswith(' and 3 more'))
+        self.assertNotIn('elsewhere.log', notices[0])
+
+    def test_ignored_writes_lists_whole_ignored_directories_once(self):
+        (self.root / '.gitignore').write_text('build/\n', encoding='utf-8')
+        workspace.git(self.root, 'add', '-A')
+        workspace.git(self.root, 'commit', '-q', '-m', 'ignore build')
+        self.base = workspace.git(self.root, 'rev-parse', 'HEAD').strip()
+        copy = self.new_copy()
+        (copy / 'build/deep').mkdir(parents=True)
+        (copy / 'build/deep/x.json').write_text('{}', encoding='utf-8')
+        self.assertEqual(workspace.ignored_writes(copy, ('build/*.json',)), ['build/'])
+        self.assertEqual(workspace.ignored_writes(copy, ('out/*.json',)), [])
+
+    def test_is_ignored_reports_git_failure_as_stop(self):
+        with tempfile.TemporaryDirectory() as not_a_repo:
+            with self.assertRaisesRegex(workspace.Stop, r'^git failed: check-ignore out/x.json '):
+                workspace.is_ignored(not_a_repo, 'out/x.json')
+
     def test_prune_copies_removes_orphans_and_ignores_unrelated_worktrees(self):
         deleted = workspace.create_copy(self.root, self.base, 'run-001', 'deleted')
         crashed = workspace.create_copy(self.root, self.base, 'run-001', 'crashed')

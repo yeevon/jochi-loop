@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import tempfile
 
-from ralph.workflow import Stop, load_json, matches_any
+from ralph.workflow import Stop, has_wildcard, load_json, matches_any, writes_may_overlap
 
 _RUN_NUM = re.compile(r'^run-(\d+)$')
+IGNORED_NOTICE_LIMIT = 10
 
 
 def git(workdir, *args, check=True):
@@ -191,7 +192,6 @@ def remove_copy(root, path):
     git(root, 'worktree', 'remove', '--force', str(path), check=False)
     if Path(path).exists():
         shutil.rmtree(path, ignore_errors=True)
-    git(root, 'worktree', 'prune', check=False)
 
 
 def _registered_worktrees(root):
@@ -203,8 +203,11 @@ def _registered_worktrees(root):
 
 
 def prune_copies(root):
-    """Remove registered `ralph-*` temp worktrees left behind by a killed runner."""
-    git(root, 'worktree', 'prune')
+    """Remove registered `ralph-*` temp worktrees left behind by a killed runner.
+
+    Only the runner's own copies are touched: a bare `git worktree prune` would also drop the
+    registration of any user worktree whose directory is merely unmounted or moved.
+    """
     temp_dir = Path(tempfile.gettempdir()).resolve()
     for path in _registered_worktrees(root):
         if path.name.startswith('ralph-') and path.parent.resolve() == temp_dir:
@@ -229,6 +232,49 @@ def changes_since(workdir, base):
             skip_orig = True
     head_moved = git(workdir, 'rev-parse', 'HEAD').strip() != git(workdir, 'rev-parse', base).strip()
     return sorted(paths), head_moved
+
+
+def is_ignored(root, path):
+    """Whether `.gitignore` would ignore `path`, even if the file does not exist yet."""
+    result = subprocess.run(
+        ['git', '-C', str(root), 'check-ignore', '-q', '--no-index', '--', path], capture_output=True, text=True
+    )
+    if result.returncode > 1:
+        raise Stop('git failed: check-ignore ' + path + ' ' + result.stderr.strip())
+    return result.returncode == 0
+
+
+def refuse_ignored_outputs(root, steps):
+    """Raise Stop when a step's wildcard-free `writes` path is gitignored.
+
+    An isolated working copy never contains ignored files, so such an output could neither
+    leave its copy nor be read by a later step.
+    """
+    for step in steps:
+        for glob in step['writes']:
+            if not has_wildcard(glob) and is_ignored(root, glob):
+                raise Stop(
+                    f"Step {step['id']!r} writes {glob!r}, which .gitignore ignores; "
+                    'isolated runs (--max-workers above 1) cannot carry ignored files'
+                )
+
+
+def ignored_writes(copy, writable_patterns):
+    """Ignored untracked paths in the copy that fall under the step's writable globs.
+
+    A directory that an ignore pattern matches as a whole is listed once (`dir/`), so a package
+    or cache tree stays cheap.
+    """
+    entries = git(copy, 'status', '--porcelain=v1', '-z', '--ignored=matching', '-uall')
+    found = []
+    for entry in (e[3:] for e in entries.split('\0') if e.startswith('!! ')):
+        if entry.endswith('/'):
+            under = any(writes_may_overlap(entry + '**', pattern) for pattern in writable_patterns)
+        else:
+            under = matches_any(entry, writable_patterns)
+        if under:
+            found.append(entry)
+    return found
 
 
 def copy_back(copy, root, paths):
@@ -269,6 +315,15 @@ def enforce_copy_paths(copy, root, base, step_id, writable_patterns, protected_p
     if protected_hits:
         notices.append(f'Discarded pass of step {step_id} that changed checks: ' + ', '.join(protected_hits))
         return 'checks modified', [], notices
+    ignored = ignored_writes(copy, writable_patterns)
+    if ignored:
+        # A notice, not a halt: agents routinely leave ignored build artifacts (caches, packages)
+        # under broad `writes` globs, and the step's check still decides whether output is missing.
+        shown = ', '.join(ignored[:IGNORED_NOTICE_LIMIT])
+        more = len(ignored) - IGNORED_NOTICE_LIMIT
+        notices.append(
+            f'Not copied back from step {step_id} (gitignored): {shown}' + (f' and {more} more' if more > 0 else '')
+        )
     allowed = [p for p in changed if matches_any(p, writable_patterns)]
     outside = [p for p in changed if p not in allowed]
     copy_back(copy, root, allowed)

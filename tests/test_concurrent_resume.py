@@ -11,9 +11,7 @@ from unittest.mock import patch
 from ralph import runner as ralph
 from ralph import state as state_store
 from tests.harness import TOOLS_RALPH, diamond_workflow
-from tests.test_concurrent import ROSTER, ConcurrentCase, finding, part
-
-REVIEW = {'write': {'out/lantern/review.json': {'ok': True}}}
+from tests.test_concurrent import REVIEW, ROSTER, ConcurrentCase, finding, part
 
 
 class PartialBatchResumeTests(ConcurrentCase):
@@ -194,9 +192,11 @@ class KilledRunnerTests(ConcurrentCase):
         )
         proc = self.spawn(h)
         self.kill_when(
-            proc, lambda: any('step_a pass 2 pass' in s for s in h.subjects()), 'step_a committed',
+            proc,
+            lambda: any('step_a pass 2 pass' in s for s in h.subjects())
+            and (h.root / 'out/lantern/part_b.json').exists(),
+            "step_a committed and step_b's result copied back",
         )
-        time.sleep(0.2)
         state = h.state()
         self.assertEqual(state['passes'], 2)
         self.assertEqual(state['passes'], sum(1 for s in h.subjects() if s.startswith('ralph run-001 ')))

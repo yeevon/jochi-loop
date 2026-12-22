@@ -11,6 +11,7 @@ from tests.harness import RepoHarness, diamond_workflow
 from tests.test_isolation import IsolationCase
 
 ROSTER = {'write': {'out/lantern/roster.json': {'ok': True}}}
+REVIEW = {'write': {'out/lantern/review.json': {'ok': True}}}
 
 
 def part(name, **extra):
@@ -198,6 +199,36 @@ class ConcurrentDispatchTests(ConcurrentCase):
         state = h.run(max_workers=2, limit=10)
         self.assertEqual(state['stop_reason'], 'checks modified')
         self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'discarded')])
+
+    def test_main_tree_edits_during_a_batch_halt_discard_every_member_and_resume_cleanly(self):
+        # BUG-013
+        for rel, protected in (('checks/verify.py', True), ('rogue.txt', False)):
+            with self.subTest(path=rel):
+                root = Path(self.tmp.name).resolve() / ('p' if protected else 'u') / 'target-repo'
+                h = self.harness('p' if protected else 'u', actions={
+                    'roster': [ROSTER],
+                    'step_a': [{'write': {'out/lantern/part_a.json': {'ok': True}, '/' + str(root / rel): 'rogue\n'}}] + [part('a')],
+                    'step_b': [part('b')] * 2,
+                    'reviewer': [REVIEW],
+                })
+                out = []
+                state = h.run(max_workers=2, limit=10, out=out.append)
+                self.assertEqual(state['stop_reason'], 'main tree modified')
+                self.assertEqual(self.outcomes(state, 'step_a'), [(2, 'discarded')])
+                self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'discarded')])
+                notice = next(l for l in out if 'main tree during the batch' in l)
+                self.assertIn(rel, notice)
+                self.assertEqual('protected' in notice, protected)
+                self.assertFalse((h.root / 'out/lantern/part_a.json').exists())
+                self.assertEqual(h.git('show', f'HEAD:checks/verify.py'), h.git('show', f'{h.base_sha}:checks/verify.py'))
+                self.assertFalse((h.root / 'rogue.txt').exists())
+                self.assertEqual(h.git('status', '--porcelain'), '')
+                self.assertEqual(sum(1 for s in h.subjects() if 'discarded' in s), 2)
+                self.assert_no_copies(h)
+
+                resumed = h.run(resume=True, max_workers=2, limit=20)
+                self.assertEqual(resumed['stop_reason'], 'complete')
+                self.assertEqual(self.step(resumed, 'step_a')['status'], 'passed')
 
     def test_repeated_stop_still_applies_a_clean_sibling(self):
         fa = finding('step_a', 'fa')

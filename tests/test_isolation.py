@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from ralph import runner as ralph
 from ralph import workspace
-from tests.harness import RepoHarness, two_step_workflow
+from tests.harness import RepoHarness, diamond_workflow, two_step_workflow
 
 GOOD = [
     {'write': {'out/alpha/one.json': {'ok': True}}},
@@ -37,7 +37,8 @@ class IsolationCase(unittest.TestCase):
     def harness(self, name='h', **options):
         root = Path(self.tmp.name).resolve() / name
         root.mkdir()
-        return RepoHarness(root, workflow=linear_workflow(), **options)
+        options.setdefault('workflow', linear_workflow())
+        return RepoHarness(root, **options)
 
     def copy_dirs(self):
         # Only `ralph-*` working copies count: a killed runner also leaves its own prompt temp dirs.
@@ -242,6 +243,63 @@ class IsolatedResumeAndExecutableTests(IsolationCase):
         with self.assertRaisesRegex(ralph.Stop, 'executable bin/agent is not tracked at HEAD'):
             h.runner(resume=True, max_workers=2).dry_run()
         self.assertIn('Max workers: 1', h.runner(resume=True, max_workers=1).dry_run())
+
+    def test_ignored_literal_output_is_refused_before_pass_zero_and_by_dry_run_only_when_isolating(self):
+        # BUG-014
+        h = self.harness(files={'.gitignore': 'out/lantern/roster.json\n'}, name='ignored', workflow=diamond_workflow())
+        with patch.dict(os.environ, h.env()):
+            for call in (lambda r: r.dry_run(), lambda r: r.run()):
+                with self.assertRaisesRegex(ralph.Stop, r"Step 'roster' writes 'out/lantern/roster.json'.*ignored files"):
+                    call(h.runner(max_workers=2))
+            self.assertEqual(h.git('branch', '--list', 'ralph/*').strip(), '')
+            self.assertFalse((h.root / '.ralph').exists())
+            self.assertIn('Max workers: 1', h.runner(max_workers=1).dry_run())
+
+    def test_ignored_output_under_a_wildcard_is_reported_and_left_to_the_check(self):
+        # BUG-014: a notice, not a halt; the step's check reports the missing output as usual.
+        workflow = diamond_workflow()
+        workflow['steps'][0]['writes'] = ['out/{topic}/*.json']
+        h = self.harness(
+            files={'.gitignore': 'out/lantern/roster.json\n'}, workflow=workflow,
+            actions={'roster': [{'write': {'out/lantern/roster.json': {'ok': True}}}]},
+        )
+        out = []
+        state = h.run(max_workers=2, limit=1, out=out.append)
+        self.assertEqual(state['stop_reason'], 'limit')
+        roster = state['steps']['roster']
+        self.assertEqual((roster['status'], roster['findings'][0]['check']), ('needs_retry', 'exists'))
+        self.assertTrue(any('Not copied back from step roster (gitignored): out/lantern/roster.json' in l for l in out))
+        self.assertFalse((h.root / 'out/lantern/roster.json').exists())
+        self.assertEqual(h.git('status', '--porcelain'), '')
+        self.assert_no_copies(h)
+
+    def test_ignored_build_artifacts_do_not_stop_a_step_that_passes(self):
+        # BUG-014 regression: a cache left under a broad `writes` glob must not discard the real output.
+        workflow = diamond_workflow()
+        workflow['steps'][0]['writes'] = ['out/{topic}/**']
+        h = self.harness(
+            files={'.gitignore': '__pycache__/\n'}, workflow=workflow,
+            actions={'roster': [{'write': {
+                'out/lantern/roster.json': {'ok': True}, 'out/lantern/__pycache__/x.pyc': 'cache',
+            }}]},
+        )
+        out = []
+        state = h.run(max_workers=2, limit=1, out=out.append)
+        self.assertEqual(state['stop_reason'], 'limit')
+        self.assertEqual(state['steps']['roster']['status'], 'passed')
+        self.assertTrue((h.root / 'out/lantern/roster.json').is_file())
+        self.assertFalse((h.root / 'out/lantern/__pycache__').exists())
+        self.assertTrue(any('(gitignored): out/lantern/__pycache__/' in l for l in out))
+        self.assert_no_copies(h)
+
+    def test_ignored_files_outside_writes_stay_invisible(self):
+        h = self.harness(
+            files={'.gitignore': '*.cache\n'}, workflow=diamond_workflow(),
+            actions={'roster': [{'write': {'out/lantern/roster.json': {'ok': True}, 'x.cache': 'c'}}]},
+        )
+        state = h.run(max_workers=2, limit=1)
+        self.assertEqual(state['steps']['roster']['status'], 'passed')
+        self.assertFalse((h.root / 'x.cache').exists())
 
     def test_tracked_agent_executable_under_workdir_is_accepted(self):
         h = self.harness()
