@@ -15,6 +15,9 @@ Each feature must pass its automated suite and be proven on a real agent run bef
 | 03 | [DAG scheduling and cross-step retriggering](03-dag-retrigger/FEATURE.md) | 02 | Implemented |
 | 03.1 | [Maintainer skills, gap coverage, and refactor](03.1-refactor-cleanup/FEATURE.md) | 03 | Implemented |
 | 04 | [Concurrent execution with isolated working copies](04-concurrent-isolation/FEATURE.md) | 03.1 | Implemented |
+| 05 | [Quick run with a task and a plain check command](05-quick-run/FEATURE.md) | 04 | Proposed |
+| 06 | [Layered settings and agent defaults](06-settings-agent-defaults/FEATURE.md) | 05 | Proposed |
+| 07 | [`ralph init` starter workflows](07-init-scaffold/FEATURE.md) (optional) | 06 | Proposed |
 
 ## Guiding decisions
 
