@@ -91,7 +91,7 @@ if 'sleep' in action:
 sys.exit(action.get('exit', 0))
 '''
 
-CHECK_SCRIPT = '''import json, os, sys
+CHECK_SCRIPT = '''import json, os, sys, time
 from pathlib import Path
 
 step_id = sys.argv[1]
@@ -102,6 +102,8 @@ if queue_file and Path(queue_file).is_file():
     if queue:
         entry = queue.pop(0)
         Path(queue_file).write_text(json.dumps(queue), encoding='utf-8')
+        if 'sleep' in entry:
+            time.sleep(entry['sleep'])
         if 'stderr' in entry:
             sys.stderr.write(entry['stderr'])
         if 'raw_stdout' in entry:
@@ -201,6 +203,7 @@ class RepoHarness:
     """Disposable target git repository with a real check subprocess and four stub agent modes.
 
     Queued check results (set_checks) override whatever files the scripted agent writes.
+    Check queue entries: findings, raw_stdout, stderr, exit, sleep.
     Agent actions: write, delete, mkdir, git (list of argument lists), message, stderr, exit, sleep.
     """
 

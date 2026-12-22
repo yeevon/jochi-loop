@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -149,6 +150,136 @@ class PathEnforcementCharacterizationTests(unittest.TestCase):
             self.assertEqual((h.root / 'checks/verify.py').read_text(encoding='utf-8'), CHECK_SCRIPT)
             self.assertFalse((h.root / 'out/alpha/one.json').exists())
             self.assertClean(h)
+
+
+class CheckOutputContractTests(unittest.TestCase):
+    CHECK_COMMAND = f'{sys.executable} checks/verify.py step1 out/alpha/one.json'
+
+    def run_with_check(self, entry, **options):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, check_queue=[entry])
+            state = h.run(limit=1, **options)
+            return state, h
+
+    def test_id_is_normalized_to_check_and_check_wins_when_both_present(self):
+        for label, item, expected_check in (
+            ('id only', {'owner': 'step1', 'id': 'ident', 'reason': 'r'}, 'ident'),
+            ('check only', {'owner': 'step1', 'check': 'named', 'reason': 'r'}, 'named'),
+            ('both', {'owner': 'step1', 'check': 'named', 'id': 'ident', 'reason': 'r'}, 'named'),
+            ('null check falls back to id', {'owner': 'step1', 'check': None, 'id': 'ident', 'reason': 'r'}, 'ident'),
+        ):
+            with self.subTest(label):
+                state, _ = self.run_with_check({'exit': 1, 'findings': [item]})
+                self.assertEqual(
+                    state['steps']['step1']['findings'],
+                    [{'owner': 'step1', 'reason': 'r', 'check': expected_check}],
+                )
+
+    def test_finding_without_check_or_id_is_kept_without_a_check_field(self):
+        state, _ = self.run_with_check({'exit': 1, 'findings': [{'owner': 'step1', 'reason': 'r'}]})
+        self.assertEqual(state['steps']['step1']['findings'], [{'owner': 'step1', 'reason': 'r'}])
+
+    def test_invalid_findings_output_becomes_one_check_output_finding_owned_by_active_step(self):
+        prefix = 'Check exited 1 with invalid findings output: '
+        cases = [
+            ('empty stdout', {'raw_stdout': ''}, 'stdout was empty (empty output)'),
+            ('non-json', {'raw_stdout': 'oops'}, None),
+            ('json object', {'raw_stdout': '{"a": 1}'}, 'expected a non-empty JSON list of findings (stdout: {"a": 1})'),
+            ('empty list', {'raw_stdout': '[]'}, 'expected a non-empty JSON list of findings (stdout: [])'),
+            ('non-object item', {'raw_stdout': '[1]'}, 'finding[0] is not an object (stdout: [1])'),
+            ('missing owner', {'raw_stdout': '[{"reason": "r"}]'}, "finding[0] missing non-empty 'owner'"),
+            ('blank owner', {'raw_stdout': '[{"owner": " ", "reason": "r"}]'}, "finding[0] missing non-empty 'owner'"),
+            ('missing reason', {'raw_stdout': '[{"owner": "step1"}]'}, "finding[0] missing non-empty 'reason'"),
+            ('blank reason', {'raw_stdout': '[{"owner": "step1", "reason": ""}]'}, "finding[0] missing non-empty 'reason'"),
+            ('non-string check', {'raw_stdout': '[{"owner": "step1", "reason": "r", "check": 5}]'}, "finding[0] 'check' must be a non-empty string"),
+            ('blank check', {'raw_stdout': '[{"owner": "step1", "reason": "r", "check": " "}]'}, "finding[0] 'check' must be a non-empty string"),
+            ('non-string id', {'raw_stdout': '[{"owner": "step1", "reason": "r", "id": 5}]'}, "finding[0] 'id' must be a non-empty string"),
+            ('blank id', {'raw_stdout': '[{"owner": "step1", "reason": "r", "id": ""}]'}, "finding[0] 'id' must be a non-empty string"),
+            ('second item invalid', {'raw_stdout': '[{"owner": "step1", "reason": "r"}, 2]'}, 'finding[1] is not an object'),
+        ]
+        for label, entry, message in cases:
+            with self.subTest(label):
+                state, _ = self.run_with_check(dict(entry, exit=1, stderr='err text'))
+                findings = state['steps']['step1']['findings']
+                self.assertEqual(len(findings), 1)
+                self.assertEqual(findings[0]['owner'], 'step1')
+                self.assertEqual(findings[0]['check'], 'check-output')
+                reason = findings[0]['reason']
+                self.assertTrue(reason.startswith(prefix), reason)
+                self.assertIn('stderr: err text', reason)
+                if message is None:
+                    self.assertIn('invalid JSON:', reason)
+                    self.assertIn('stdout: oops', reason)
+                elif label == 'empty stdout':
+                    self.assertEqual(reason, prefix + 'stdout was empty (stderr: err text)')
+                else:
+                    self.assertIn(message.split(' (stdout')[0], reason)
+
+    def test_exit_zero_is_a_pass_even_when_findings_are_printed(self):
+        state, _ = self.run_with_check({
+            'exit': 0,
+            'findings': [{'owner': 'step1', 'check': 'c', 'reason': 'printed but ignored'}],
+        })
+        self.assertEqual(state['steps']['step1']['status'], 'passed')
+        self.assertEqual(state['steps']['step1']['findings'], [])
+        self.assertEqual(state['step_id'], 'step2')
+
+    def test_long_output_snippets_are_truncated_to_400_characters(self):
+        state, _ = self.run_with_check({'exit': 1, 'raw_stdout': 'x' * 1000})
+        reason = state['steps']['step1']['findings'][0]['reason']
+        self.assertIn('stdout: ' + 'x' * 400 + ')', reason)
+
+    def test_check_timeout_records_one_timeout_finding(self):
+        out = []
+        state, _ = self.run_with_check({'exit': 0, 'sleep': 3}, timeout=1, out=out.append)
+        self.assertEqual(state['steps']['step1']['findings'], [{
+            'owner': 'step1',
+            'check': 'timeout',
+            'reason': f'Check command timed out after 1s: {self.CHECK_COMMAND}',
+        }])
+        self.assertEqual(state['steps']['step1']['status'], 'needs_retry')
+
+
+class AgentMessageAndTimeoutTests(unittest.TestCase):
+    def run_agent(self, action, agent, **options):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=[action])
+            state = h.run(limit=1, agent=agent, **options)
+            message = (h.root / '.ralph/runs/run-001/pass-01.md').read_text(encoding='utf-8')
+            return state, message
+
+    def test_agent_timeout_keeps_partial_message_file(self):
+        out = []
+        _, message = self.run_agent({'message': 'partial notes\n', 'sleep': 3}, 'stdin_file', timeout=1, out=out.append)
+        self.assertEqual(message, 'partial notes\n')
+        self.assertIn('Pass 1 (step1) timed out after 1s', out)
+
+    def test_agent_timeout_without_message_file_records_no_final_message(self):
+        _, message = self.run_agent({'message': None, 'sleep': 3}, 'stdin_file', timeout=1)
+        self.assertEqual(message, 'No final message.\n')
+
+    def test_agent_timeout_keeps_partial_stdout(self):
+        _, message = self.run_agent({'message': 'partial out\n', 'sleep': 3}, 'stdin_stdout', timeout=1)
+        self.assertEqual(message, 'partial out\n')
+
+    def test_agent_with_no_output_at_all_records_no_final_message(self):
+        for agent in ('stdin_file', 'stdin_stdout'):
+            with self.subTest(agent=agent):
+                _, message = self.run_agent({'message': None}, agent)
+                self.assertEqual(message, 'No final message.\n')
+
+    def test_message_file_agent_without_message_falls_back_to_exit_code_and_stderr(self):
+        _, message = self.run_agent({'message': None, 'stderr': 'boom', 'exit': 2}, 'stdin_file')
+        self.assertEqual(message, 'No final message (agent exited 2).\n\nboom\n')
+
+    def test_blank_message_file_falls_back_to_stdout_and_stderr_details(self):
+        _, message = self.run_agent({'message': '   \n', 'stderr': 'warn'}, 'stdin_file')
+        self.assertEqual(message, 'No final message (agent exited 0).\n\nwarn\n')
+
+    def test_agent_exit_code_is_not_authoritative_when_check_passes(self):
+        state, _ = self.run_agent({'write': OK_ONE, 'exit': 3}, 'stdin_file')
+        self.assertEqual(state['steps']['step1']['status'], 'passed')
+        self.assertEqual(state['steps']['step1']['attempt_history'][0]['exit_code'], 0)
 
 
 if __name__ == '__main__':

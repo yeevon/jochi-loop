@@ -1,6 +1,6 @@
 # STORY-035 · Characterize the check-output contract, agent message capture, and timeouts
 
-**Proposed** · Phase B · Depends on: [STORY-033](STORY-033.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase B · Depends on: [STORY-033](STORY-033.md) · [Feature 03.1](../FEATURE.md)
 
 Pin `Runner.run_check()`, `Runner._parse_check_findings()`, and `Runner.invoke()` edge behavior before STORY-040 moves the check contract into `ralph/checks.py`. The findings contract is what target-repo check authors depend on, and most of its branches are untested.
 
