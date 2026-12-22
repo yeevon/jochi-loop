@@ -55,6 +55,8 @@ One entry per observation that has been worked on: the options considered, the o
 
 Revised 2026-12-22: the alias design was proposed, then dropped on the principle in L-04.
 
+Live test (2026-12-22): confirmed on goblin with no-op and stand-in agents, including a forced stage 0 defect routed back upstream through `JOCHI_ANCESTORS` (details in [F-01](features/live-test-observations/F-01.md)). Follow-ups found: [F-12](features/live-test-observations/F-12.md) (a typo of a step id becomes a label), [F-13](features/live-test-observations/F-13.md) (labels are not sanitized), and [F-14](features/live-test-observations/F-14.md) (the `JOCHI_*` variables are missing when the agent runs the check).
+
 What remains for the trial: review checks still name `stage-N` explicitly, because jochi cannot know that a review's findings belong to the stage it reviews. They can read the valid step ids from `JOCHI_ANCESTORS` instead of hard-coding them. The adapter's receipt and baseline writes stay until D-02 is decided.
 
 ### F-04 · Checks run inside the agent session, so their writes fail the pass

@@ -35,7 +35,10 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-08](F-08.md) | No step type that runs a command without an agent | Open | | F-04 |
 | [F-09](F-09.md) | Repeat detection only compares consecutive failures | Confirmed | | F-10, [WATCH-004](../backlog/WATCH-004.md) |
 | [F-10](F-10.md) | Review sessions use up the pass limit | Confirmed | | F-09 |
-| [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | | |
+| [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | | F-01 |
+| [F-12](F-12.md) | A typo of a step id becomes a label instead of halting | Confirmed | follow-up to D-03 | F-01 |
+| [F-13](F-13.md) | Finding labels are not sanitized | Confirmed | follow-up to D-03 | F-01 |
+| [F-14](F-14.md) | JOCHI_STEP and JOCHI_ANCESTORS exist only in the runner's check run | Confirmed | follow-up to D-03 | F-01, F-04 |
 
 ## Setup effort (from the trial)
 
@@ -50,5 +53,16 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
 - **run-001 (revision r14):** stopped as `blocked` after 1 pass, then as `repeated` at stage 0 after 3 more passes. The stage 0 plan passed its check each time. Passes were lost to the revision folder not existing (F-07) and to check-made writes counted as path violations (F-04).
 - **run-002 (r15):** stage 0 passed in 1 pass. Stage 1 stopped as `repeated` after 2 passes: the plan's source field held a path instead of the SHA-256, which the goblin stage 0 check does not catch. This is a goblin-side gap, worked around in the adapter. The stage-1 agent identified the defect but could not send it upstream (F-11).
 - **run-003 (r16):** stage 0 passed in 1 pass. Stage 1 then alternated with review-1 until the pass limit: stage-1 ran 9 times (its check passed on 8), and review-1 ran 10 times and failed every time. The reviewer's failure ids cycled but never repeated twice in a row (F-09). Stages 2 to 4 were never reached.
+
+**F-01 fix tests:** skill-named findings land on the active step with their label, review findings routed through `JOCHI_ANCESTORS` retrigger upstream, and a forced stage 0 defect was routed back to `stage-0` and fixed in two passes (details in [F-01](F-01.md)). Edge cases on a minimal three-step workflow:
+
+- A downstream step id halts with `check contract`.
+- A typo of an ancestor id becomes a label on the active step and does not halt ([F-12](F-12.md)).
+- No owner, or the active step's own id, is assigned to the active step.
+- An empty or non-string owner becomes a `check-output` finding.
+- Mixed ancestor and skill owners retrigger the ancestor and keep the skill finding on the active step.
+- Failure ids differ by label, ignore the reason when a check name is set, and collapse duplicates.
+- A label with a newline forges a prompt bullet ([F-13](F-13.md)).
+- `JOCHI_STEP` and `JOCHI_ANCESTORS` are correct in the runner's check run but missing in the agent session ([F-14](F-14.md)).
 
 Comparison with Ralph on day 1: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run has passed a stage review yet. Pass counts are not comparable because jochi counts each review as a pass (F-10).
