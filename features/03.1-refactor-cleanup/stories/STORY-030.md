@@ -1,6 +1,6 @@
 # STORY-030 · Add `dev/skills/review/SKILL.md` with the guard-inventory diff audit
 
-**Proposed** · Phase A · Depends on: [STORY-029](STORY-029.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase A · Depends on: [STORY-029](STORY-029.md) · [Feature 03.1](../FEATURE.md)
 
 Write an agent-neutral review skill whose core is an explicit inventory of the guards `jochi-loop` must never lose, so STORY-045's `git diff main...HEAD` audit is a checklist rather than a judgment call.
 

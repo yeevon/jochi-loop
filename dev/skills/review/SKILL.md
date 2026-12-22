@@ -1,0 +1,39 @@
+---
+name: review
+description: Review a jochi-loop diff against the guard inventory the runner must never lose, plus structure and neutrality checks.
+---
+
+# Reviewing jochi-loop diffs
+
+Use on any diff touching `ralph/`, and for the full `git diff main...HEAD` audit at the end of a refactor. Also run any automated code-review command your tooling offers on the same diff.
+
+## Guard inventory
+Tick each item against the diff. A removed or weakened guard is a blocking finding unless a test-proven duplicate remains.
+
+- [ ] Dirty-tree refusal before any run.
+- [ ] Protected-path halt (`checks modified`), including `.ralph/**`, with full revert.
+- [ ] Outside-`writes` revert and `paths` finding; rename/copy original paths included in change detection.
+- [ ] `blocked.json` validation and revert of invalid blockers; resume refusal while `blocked.json` exists, both before and after the branch switch.
+- [ ] Check-output contract (`check-output` finding), `id` alias, owner validation, and `check contract` halt.
+- [ ] Repeated-failure stops (self, tainted pass, cross-step ping-pong) and resume memory reset.
+- [ ] Pass limit checked before any branch switch on resume.
+- [ ] Workflow, params, and agent conflict checks, and state-file validation on resume.
+- [ ] Runner commit per pass with subject `ralph <run_id> <step> pass <n> <outcome>`.
+- [ ] Agent and check timeouts; executable and `cwd` validation.
+- [ ] Every CLI flag: `--workflow`, `--param`, `--agent`, `--agents`, `--resume`, `--dry-run`, `--limit`, `--timeout`.
+
+## Review dimensions
+- Module boundaries and import graph (acyclic, `workflow` at the base).
+- Duplication.
+- Stdlib only.
+- Domain and vendor neutrality in `ralph/` and `skills/ralph-loop/`.
+- Docstrings and comments explain why, not what.
+- Tests cover the changed paths.
+- `dev/coverage.py --compare` result.
+
+## Finding format
+One line per finding:
+
+`severity | file:line | problem | impact | fix`
+
+Severity is `blocking`, `major`, or `nit`.
