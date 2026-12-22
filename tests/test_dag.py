@@ -568,7 +568,7 @@ class CrossStepRetriggerTests(unittest.TestCase):
                     {'exit': 1, 'findings': [up_finding]},
                 ],
             )
-            state = h.run(limit=5)
+            state = h.run(limit=10, pause_after=5)
             self.assertEqual(state['stop_reason'], 'limit')
             self.assertEqual(state['step_id'], 'reviewer')
             self.assertEqual(state['steps']['step_a']['status'], 'passed')
@@ -772,12 +772,12 @@ class RepeatedFailureResumeAndPreviewTests(unittest.TestCase):
                 ],
             )
             # 1. Stop mid-diamond after 2 passes on stdin_file
-            s1 = h.run(agent='stdin_file', limit=2)
+            s1 = h.run(agent='stdin_file', limit=10, pause_after=2)
             self.assertEqual(s1['stop_reason'], 'limit')
             self.assertEqual(s1['step_id'], 'step_b')
 
             # 2. Resume on arg_stdout up to pass 4 (stops right after reviewer retriggers step_a)
-            s2 = h.run(resume=True, agent='arg_stdout', limit=4)
+            s2 = h.run(resume=True, agent='arg_stdout', limit=10, pause_after=4)
             self.assertEqual(s2['stop_reason'], 'limit')
             self.assertEqual(s2['step_id'], 'step_a')
             self.assertEqual(s2['steps']['step_a']['status'], 'needs_retry')

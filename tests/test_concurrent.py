@@ -56,12 +56,17 @@ class ConcurrentDispatchTests(ConcurrentCase):
         )
         self.assert_no_copies(h)
 
-    def test_batch_is_capped_by_max_workers_and_by_the_remaining_pass_limit(self):
+    def test_batch_is_capped_by_max_workers_only_because_the_limit_is_per_step(self):
+        # F-10: with --limit 1 every step still gets its one pass; siblings share a batch.
         h = self.harness(actions={'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')]})
-        state = h.run(max_workers=2, limit=2)
-        self.assertEqual((state['passes'], state['stop_reason']), (2, 'limit'))
-        self.assertEqual(h.called_steps(), ['roster', 'step_a'])
-        self.assertEqual(self.step(state, 'step_b')['attempt_history'], [])
+        state = h.run(max_workers=2, limit=1)
+        self.assertEqual((state['passes'], state['stop_reason']), (4, 'limit'))
+        self.assertEqual(h.called_steps()[0], 'roster')
+        self.assertEqual(sorted(h.called_steps()[1:3]), ['step_a', 'step_b'])
+        self.assertEqual(h.called_steps()[3], 'reviewer')
+        self.assertEqual(self.outcomes(state, 'step_a'), [(2, 'pass')])
+        self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'pass')])
+        self.assertEqual(self.step(state, 'reviewer')['status'], 'needs_retry')
 
     def test_stray_edit_is_attributed_to_its_step_while_the_sibling_passes_cleanly(self):
         h = self.harness(actions={
@@ -69,7 +74,7 @@ class ConcurrentDispatchTests(ConcurrentCase):
             'step_a': [part('a', write={'out/lantern/part_a.json': {'ok': True}, 'stray.txt': 's'})],
             'step_b': [part('b')],
         })
-        state = h.run(max_workers=2, limit=3)
+        state = h.run(max_workers=2, limit=10, pause_after=3)
         a, b = self.step(state, 'step_a'), self.step(state, 'step_b')
         self.assertEqual(a['status'], 'needs_retry')
         self.assertEqual((a['findings'][0]['owner'], a['findings'][0]['check']), ('step_a', 'paths'))
@@ -103,7 +108,7 @@ class ConcurrentDispatchTests(ConcurrentCase):
             actions={'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')]},
             check_queue=[{'exit': 0}, {'exit': 1, 'findings': [finding('roster', 'bad_roster')]}],
         )
-        state = h.run(max_workers=2, limit=3)
+        state = h.run(max_workers=2, limit=10, pause_after=3)
         self.assertEqual(self.outcomes(state, 'step_a'), [(2, jochi.failure_id([finding('roster', 'bad_roster')]))])
         self.assertEqual(self.outcomes(state, 'step_b'), [(3, 'superseded')])
         b = self.step(state, 'step_b')

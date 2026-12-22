@@ -1,4 +1,5 @@
 """Shared stub-agent harness for runner tests: one disposable target repo with audited runner commits."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import sys
 from unittest.mock import patch
 
 from jochi import runner as jochi
+from jochi import state as state_store
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_JOCHI_LOOP = REPO_ROOT / 'tools/jochi-loop'
@@ -224,6 +226,28 @@ def diamond_workflow(*, reverse_declared=False):
     }
 
 
+@contextlib.contextmanager
+def pause_runs_after(total_passes):
+    """Make a run stop as `limit` once it has made `total_passes` passes (and cap batches to fit)."""
+    if total_passes is None:
+        yield
+        return
+    real_at_limit = state_store.steps_at_limit
+    real_batch = state_store.ready_batch
+
+    def at_limit(state, workflow, limit):
+        ready = state_store.ready_steps(state, workflow)
+        if ready and state['passes'] >= total_passes:
+            return ready[:1]
+        return real_at_limit(state, workflow, limit)
+
+    def batch(state, workflow, size):
+        return real_batch(state, workflow, max(1, min(size, total_passes - state['passes'])))
+
+    with patch.object(state_store, 'steps_at_limit', at_limit), patch.object(state_store, 'ready_batch', batch):
+        yield
+
+
 class RepoHarness:
     """Disposable target git repository with a real check subprocess and four stub agent modes.
 
@@ -371,10 +395,12 @@ class RepoHarness:
                 raise AssertionError(f"Non-runner commit detected on {st['branch']}: {subj!r}")
         return subjects
 
-    def run(self, *, manual_subjects=(), **options):
+    def run(self, *, manual_subjects=(), pause_after=None, **options):
+        """Run and audit the commits. `pause_after=N` ends the run after N passes in total, saved the
+        way a reached limit is (`limit`), for tests that need a run paused at a given pass."""
         resume = bool(options.get('resume'))
         pre_start_head = None if resume else self.git('rev-parse', 'HEAD').strip()
-        with patch.dict(os.environ, self.env()):
+        with patch.dict(os.environ, self.env()), pause_runs_after(pause_after):
             state = self.runner(**options).run()
         if not resume:
             self.run_bases[state['run_id']] = pre_start_head

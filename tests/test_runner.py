@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from jochi import runner as jochi
-from tests.harness import CHECK_SCRIPT, PROTECTED, REPO_ROOT, STUB, TOOLS_JOCHI_LOOP, RepoHarness
+from jochi import state as state_store
+from tests.harness import CHECK_SCRIPT, PROTECTED, REPO_ROOT, STUB, TOOLS_JOCHI_LOOP, RepoHarness, two_step_workflow
 
 
 
@@ -99,7 +100,7 @@ class AgentSelectionAndInvocationTests(unittest.TestCase):
                     h = RepoHarness(tmp, actions=[
                         {'write': {'out/alpha/one.json': {'ok': True}}, 'message': msg1},
                     ])
-                    state = h.run(agent=agent_name, limit=1)
+                    state = h.run(agent=agent_name, limit=10, pause_after=1)
                     self.assertEqual(state['stop_reason'], 'limit')
                     self.assertEqual(state['agent'], agent_name)
 
@@ -534,11 +535,6 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertIn('Agent: arg_stdout', dry_resumed)
             self.assertIn('Parameters: item=alpha', dry_resumed)
 
-            calls_before = len(h.calls())
-            with self.assertRaisesRegex(jochi.Stop, 'already reached pass limit'):
-                h.run(resume=True, limit=1)
-            self.assertEqual(len(h.calls()), calls_before)
-
             # Resuming without --agent reuses the agent saved in state.json.
             resumed = h.run(resume=True, limit=3)
             self.assertEqual(resumed['stop_reason'], 'complete')
@@ -553,7 +549,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                 {'write': {'out/alpha/one.json': {'ok': True}}, 'message': 'Agent A step 1.\n'},
                 {'write': {'out/alpha/two.json': {'ok': True}}, 'message': 'Agent B step 2.\n'},
             ])
-            first = h.run(agent='stdin_file', limit=1)
+            first = h.run(agent='stdin_file', limit=10, pause_after=1)
             self.assertEqual(first['stop_reason'], 'limit')
             self.assertTrue(first['finished'])
             self.assertEqual(first['steps']['step1']['status'], 'passed')
@@ -671,7 +667,7 @@ class DryRunAndCliTests(unittest.TestCase):
                 'Agent: arg_stdout · command: stub-agent --name arg_stdout --prompt-arg {prompt} --stdout',
                 preview,
             )
-            self.assertIn('Pass limit: 20', preview)
+            self.assertIn('Pass limit: 20 per step', preview)
             self.assertIn('Protected: checks/**, prompts/**, workflow.json, agents.json, .jochi/**, .jochi', preview)
             self.assertIn('Step 1: step1', preview)
             self.assertIn('writes: out/alpha/*.json', preview)
@@ -687,6 +683,7 @@ class DryRunAndCliTests(unittest.TestCase):
     def test_cli_wrapper_runs_and_resumes_across_agents_in_external_target_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = RepoHarness(tmp, actions=[
+                {'write': {'out/beta/one.json': {'ok': False}}, 'message': 'Not yet.\n'},
                 {'write': {'out/beta/one.json': {'ok': True}}, 'message': 'Done 1.\n'},
                 {'write': {'out/beta/two.json': {'ok': True}}, 'message': 'Done 2.\n'},
             ])
@@ -702,12 +699,59 @@ class DryRunAndCliTests(unittest.TestCase):
             part1 = h.cli('--param', 'item=beta', '--agent', 'stdin_file', '--limit', '1')
             self.assertEqual(part1.returncode, 1)
             self.assertEqual(h.state()['stop_reason'], 'limit')
+            # F-10: --limit is per step; step1 failed its one allowed pass.
+            self.assertEqual(part1.stdout.splitlines()[-2:], [
+                'Step step1 reached the limit of 1 passes',
+                'Stopped: limit · run-001 · step step1 · loop 1 · 1 passes',
+            ])
 
             part2 = h.cli('--resume', '--agent', 'stdin_stdout', '--limit', '3')
             self.assertEqual(part2.returncode, 0, part2.stderr)
             self.assertEqual(h.state()['stop_reason'], 'complete')
             self.assertEqual(h.state()['agent'], 'stdin_stdout')
             self.assertFalse((REPO_ROOT / '.jochi').exists())
+
+
+
+class PassLimitPerStepTests(unittest.TestCase):
+    # F-10: --limit caps each step's passes; the run's loop is the most passes any one step has had.
+    def review_loop(self, tmp, rounds):
+        actions, queue = [], []
+        for n in range(1, rounds + 1):
+            actions += [{'write': {'out/alpha/one.json': {'ok': True, 'n': n}}},
+                        {'write': {'out/alpha/two.json': {'ok': True, 'n': n}}}]
+            queue += [{'exit': 0}, {'exit': 1, 'findings': [{'owner': 'step1', 'check': f'round-{n}', 'reason': 'Redo'}]}]
+        workflow = two_step_workflow()
+        workflow['steps'][1]['after'] = ['step1']  # step2 reviews step1 and may send work back to it
+        return RepoHarness(tmp, workflow=workflow, actions=actions, check_queue=queue)
+
+    def test_a_review_loop_is_counted_in_rounds_not_total_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = self.review_loop(tmp, 3)
+            out = []
+            state = h.run(limit=3, out=out.append)
+            self.assertEqual((state['stop_reason'], state['passes'], state['step_id']), ('limit', 6, 'step1'))
+            self.assertEqual([len(state['steps'][sid]['attempt_history']) for sid in ('step1', 'step2')], [3, 3])
+            self.assertEqual(out[-2:], [
+                'Step step1 reached the limit of 3 passes',
+                f"Stopped: limit · {state['run_id']} · step step1 · loop 3 · 6 passes",
+            ])
+            progress = (h.root / '.jochi/progress.md').read_text(encoding='utf-8').splitlines()
+            self.assertIn('step step1 · pass 5 · attempt 3 ·', progress[4])
+            self.assertIn('step step2 · pass 6 · attempt 3 ·', progress[5])
+
+            h.script([{'write': {'out/alpha/one.json': {'ok': True}}}, {'write': {'out/alpha/two.json': {'ok': True}}}])
+            resumed = h.run(resume=True, limit=4)
+            self.assertEqual((resumed['stop_reason'], resumed['passes']), ('complete', 8))
+            self.assertEqual(state_store.loop_count(resumed), 4)
+
+    def test_loop_count_is_the_most_passes_of_any_step(self):
+        state = {'steps': {
+            'a': {'attempt_history': [{}]}, 'b': {'attempt_history': [{}]}, 'c': {'attempt_history': [{}, {}]},
+        }}
+        self.assertEqual(state_store.loop_count(state), 2)
+        self.assertEqual(state_store.loop_count({'steps': {}}), 0)
+        self.assertEqual(state_store.step_passes(state, 'c'), 2)
 
 
 if __name__ == '__main__':

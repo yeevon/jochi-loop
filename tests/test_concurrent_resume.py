@@ -23,7 +23,7 @@ class PartialBatchResumeTests(ConcurrentCase):
             },
             check_queue=[{'exit': 0}, {'exit': 0}, {'exit': 1, 'findings': [finding('step_b', 'tag')]}],
         )
-        state = h.run(max_workers=2, limit=3)
+        state = h.run(max_workers=2, limit=10, pause_after=3)
         self.assertEqual(state['stop_reason'], 'limit')
         self.assertEqual(self.step(state, 'step_a')['status'], 'passed')
         self.assertEqual(self.step(state, 'step_b')['status'], 'needs_retry')
@@ -72,7 +72,7 @@ class PartialBatchResumeTests(ConcurrentCase):
                     }
                     queue = None
                 h = self.harness(kind, actions=actions, check_queue=queue)
-                state = h.run(max_workers=2, limit=10 if kind == 'discarded' else 3)
+                state = h.run(max_workers=2, limit=10, pause_after=None if kind == 'discarded' else 3)
                 self.assertIn(kind, [o for _, o in self.outcomes(state, 'step_b')])
                 resolved = h.runner(max_workers=2)
                 with patch.dict(os.environ, h.env()):
@@ -106,7 +106,7 @@ class ConcurrencyChangeOnResumeTests(ConcurrentCase):
         h = self.harness(actions={
             'roster': [ROSTER], 'step_a': [part('a')], 'step_b': [part('b')], 'reviewer': [REVIEW],
         })
-        state = h.run(max_workers=2, limit=3)
+        state = h.run(max_workers=2, limit=10, pause_after=3)
         self.assertEqual(state['stop_reason'], 'limit')
         state = h.run(resume=True, max_workers=1, limit=10)
         self.assertEqual(state['stop_reason'], 'complete')

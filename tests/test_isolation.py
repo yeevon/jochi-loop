@@ -165,7 +165,7 @@ class CopyCleanupTests(IsolationCase):
         results = []
         for name, with_orphan in (('control', False), ('orphaned', True)):
             h = self.harness(name, actions=GOOD)
-            self.assertEqual(h.run(limit=1)['stop_reason'], 'limit')
+            self.assertEqual(h.run(limit=10, pause_after=1)['stop_reason'], 'limit')
             orphan = workspace.create_copy(h.root, h.base_sha, 'run-001', 'crashed') if with_orphan else None
             state = h.run(resume=True, max_workers=1, limit=5)
             if orphan:
@@ -184,7 +184,7 @@ class CopyCleanupTests(IsolationCase):
 class IsolatedResumeAndExecutableTests(IsolationCase):
     def test_resume_may_switch_to_isolation(self):
         h = self.harness(actions=GOOD)
-        state = h.run(limit=1)
+        state = h.run(limit=10, pause_after=1)
         self.assertEqual(state['stop_reason'], 'limit')
         h.script([{}] + GOOD[1:])
         state = h.run(resume=True, limit=5, max_workers=2)

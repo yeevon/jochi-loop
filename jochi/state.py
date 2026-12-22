@@ -84,6 +84,25 @@ def next_ready_step(state, workflow):
     return ready[0] if ready else None
 
 
+def step_passes(state, step_id):
+    """How many passes a step has had in this run, retriggers and resumes included."""
+    return len(state['steps'][step_id]['attempt_history'])
+
+
+def loop_count(state):
+    """The run's loop: the most passes any one step has had.
+
+    A review step that sends work back runs once per round, like the step it reviews, so it never
+    raises the loop on its own; nothing needs to know which steps are reviews.
+    """
+    return max((step_passes(state, sid) for sid in state['steps']), default=0)
+
+
+def steps_at_limit(state, workflow, limit):
+    """Ready steps that have already had `limit` passes, in canonical order."""
+    return [sid for sid in ready_steps(state, workflow) if step_passes(state, sid) >= limit]
+
+
 def ready_batch(state, workflow, size):
     """Up to `size` ready step IDs in canonical topological order."""
     return ready_steps(state, workflow)[:size]

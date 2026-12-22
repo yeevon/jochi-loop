@@ -37,12 +37,12 @@ These are the only supported ways to stop a run. Killing the runner any other wa
 
 ## Stop reasons and what to do
 
-The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, except `complete`, which exits `0`.
+The run prints `Stopped: <reason> · <run_id> · step <id> · loop <n> · <total> passes` and exits `1`, except `complete`, which exits `0`. The loop is the most passes any one step has had; the total counts every agent session.
 
 | Stop reason | Meaning | To continue |
 | --- | --- | --- |
 | `complete` | Every step passed its check. | Nothing. Merge or inspect branch `jochi/<run_id>`. |
-| `limit` | The pass limit for this invocation was reached. | `--resume --limit N` with a higher `N`. |
+| `limit` | A step that must run again has already had `--limit` passes; the run names it (`Step <id> reached the limit of N passes`). | `--resume --limit N` with a higher `N`. |
 | `stopped` | Ctrl-C, a closed terminal, or `--stop` cancelled the running pass. | `--resume`. |
 | `repeated <id>` | The same failure (owner and check, or owner and reason) came back. | Fix the cause (prompt, check, or output), commit it, then `--resume`. Failure memory resets. |
 | `blocked` | An agent wrote a valid `blocked.json`. | Resolve what it names, remove `blocked.json`, commit, then `--resume`. |
@@ -63,7 +63,7 @@ The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, excep
 | `--agents PATH` | Agents config file (see precedence below). |
 | `--resume` | Resume the unfinished run saved in `.jochi/state.json`. |
 | `--dry-run` | Validate everything and print the resolved plan; changes nothing. |
-| `--limit N` | Maximum passes for this invocation's run (default 20, minimum 1). |
+| `--limit N` | Maximum passes for each step (default 20, minimum 1). See [Pass limit](#pass-limit). |
 | `--max-workers N` | Run up to N ready steps at once, each in its own isolated working copy (default 1: one step at a time in the main tree). See [Concurrent steps](#concurrent-steps). |
 | `--timeout SECONDS` | Timeout for each agent session (default 3600). A timeout kills the session together with everything it started. |
 | `--check-timeout SECONDS` | Timeout for each check run (default 600): the runner's own, and the agent's through `--run-check`, which gets the value from its session. A timed-out check is killed with everything it started and reported as a `timeout` finding. |
@@ -71,6 +71,12 @@ The run prints `Stopped: <reason> · <run_id> · step <id>` and exits `1`, excep
 | `--run-check COMMAND` | For agents, not people: run a step's check command at the repository root, pass its output and exit code through, then undo every file it wrote. The pass prompt shows each check in this form. See [Check commands](#check-commands-and-the-findings-contract). |
 
 Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, stop request, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `jochi-loop stopped: <reason>` to stderr.
+
+### Pass limit
+
+`--limit N` caps how many passes each step gets, retriggers and resumes included. The run's **loop** is the most passes any one step has had: step pass counts of 1, 1 and 2 mean the run is on loop 2. A review step that sends work back runs once per round, like the step it reviews, so a stage and its review count as one loop per round, not two; nothing needs to mark which steps are reviews.
+
+The cost of a run is bounded by roughly `N` × the number of steps sessions, more than a single limit on all passes would allow. The `Stopped:` line and `progress.md` show both the loop and the total. Choose `N` for your run: with concurrency more sessions run per loop, so a lower limit keeps spending in check (for example `--limit 6` with `--max-workers 3`). The defaults are `--limit 20` and `--max-workers 1`.
 
 A run refuses to start on a dirty working tree and refuses to start while an unfinished run exists (use `--resume`). `--resume` may be given a different `--agent`, which makes cross-agent handoff a normal operation; conflicting `--workflow` or `--param` values are rejected.
 
@@ -121,7 +127,7 @@ With `--max-workers N` above 1, steps whose `after` dependencies have all passed
 - **Attribution.** After a session the runner compares the copy to its base commit (including anything the agent committed inside the copy, which is discarded). A change to a protected path halts the run (`checks modified`) naming the step, and nothing is copied back. A change outside the step's `writes` is a `paths` finding for that step and is never copied back. Only the step's own allowed files reach the main tree.
 - **Edits to the main tree.** The main tree is clean when a batch starts and nothing is copied back until results are applied, so any change there during a batch (for example an agent writing through the repository's absolute path), and any new commit or branch switch there, cannot be attributed to one step. The runner reverts the edits, resets the run branch to the batch's base commit, commits every member as `discarded`, and stops the run `main tree modified`. An agent that writes into a sibling's working copy is misattributed to that sibling; fully containing agents needs sandboxing, not path checks.
 - **Gitignored outputs.** A fresh working copy never contains ignored files, so with `--max-workers` above 1 a wildcard-free `writes` path that `.gitignore` ignores is refused before pass 0 (and in `--dry-run`), and ignored files left under a step's `writes` after its session are listed in a notice (`Not copied back ... (gitignored)`) but never copied back; the step's check decides whether an output is missing. This keeps build artifacts such as `__pycache__/` from stopping a run. Ignored files outside `writes` are discarded with the copy silently. A single-tree run still leaves ignored outputs in place and never commits them.
-- **Checks and commits stay serial.** Each step's `check` runs in the main tree after its outputs are copied back. The runner waits for the whole batch, then applies results one at a time in topological order, writing one commit per pass, so state, progress, and git never race and results do not depend on which agent finished first. Each dispatched session is its own pass, and a batch never exceeds the remaining pass limit.
+- **Checks and commits stay serial.** Each step's `check` runs in the main tree after its outputs are copied back. The runner waits for the whole batch, then applies results one at a time in topological order, writing one commit per pass, so state, progress, and git never race and results do not depend on which agent finished first. Each dispatched session is its own pass; a batch is bounded by `--max-workers`, and the pass limit applies per step.
 - **Outcomes that were not applied.** A member whose earlier sibling's check sent work back to a shared ancestor is committed with outcome `superseded` and its outputs are not copied back. After a halt (`checks modified`, `blocked`, `check contract`, `main tree modified`) the remaining members are committed as `discarded`. A `repeated` stop does not discard siblings. Otherwise the first stop reason wins, except that a halt replaces an earlier `repeated` stop (so a `blocked.json` written in the same batch is never resumed past). Both outcomes appear in `attempt_history`, and those steps run again on resume.
 - **Cleanup.** Working copies are removed after every batch, including on failure, timeout, error, and interrupt. Copies orphaned by a killed runner are pruned at the next start; only `jochi-*` copies are ever unregistered, never your own worktrees. A kill between two members' commits loses only the uncommitted results: the saved state matches the last commit, and as after any killed run, discard the leftover uncommitted files before `--resume` (the dirty-tree refusal applies).
 
@@ -173,7 +179,7 @@ Each agent has a non-empty `command` list (executable first) and an optional `cw
 
 ```
 .jochi/state.json                 run state (written atomically after every pass)
-.jochi/progress.md                one line per pass: time, agent, step, check exit, failure id, base commit
+.jochi/progress.md                one line per pass: time, agent, step, pass, the step's attempt number, check exit, failure id, base commit
 .jochi/runs/<run_id>/pass-NN.md   the agent's final message for each pass
 ```
 

@@ -147,6 +147,19 @@ Retest (2026-12-22): the runner's check and agent sessions are bounded and kille
 
 `--run-check` gives the check its own process group so it can kill it on timeout. That group would escape the runner's kill of the agent's group, so `--run-check` records it in a folder the runner names (`JOCHI_GROUPS`), and the runner kills every recorded group when the session ends.
 
+### F-10 · Review sessions use up the pass limit
+
+**Status:** Fixed in [STORY-062](features/live-test-observations/stories/STORY-062.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Count passes per step; the loop is the highest step count, and `--limit` caps each step (D-08) | Chosen | Small change, no domain knowledge: a review's count rises with the step it reviews, so it never raises the loop alone. |
+| A review phase inside a step, as in Ralph | Deferred | Matches Ralph exactly and removes review steps, but changes the workflow model; worth revisiting if F-03 still hurts. |
+| Do not count review steps | Rejected | jochi cannot tell which steps are reviews without a domain concept or author configuration. |
+| Documentation only | Rejected as the fix | Clarifies the cost but leaves the limit meaning "sessions", not "attempts". |
+
+Trade-off accepted by the owner: a loop that never settles can cost up to about N × steps sessions instead of N, which makes F-09 more important.
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -160,6 +173,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-05](#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) · Owner names are trimmed, exact, and have no inner whitespace | F-12, F-13, F-14 | Accepted |
 | [D-06](#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) · jochi owns stopping: Ctrl-C, a closed terminal, or `--stop` | F-16, F-17 | Accepted |
 | [D-07](#d-07--checks-have-their-own-timeout) · Checks have their own timeout | F-17 | Accepted |
+| [D-08](#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count) · The pass limit is per step; the loop is the highest step count | F-10 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -271,4 +285,20 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 **Consequences:**
 - A check that runs longer than 10 minutes now times out unless `--check-timeout` is raised.
 - `--run-check` run by hand outside a session uses `--check-timeout` or the default.
+
+### D-08 · The pass limit is per step; the loop is the highest step count
+
+**Status:** Accepted · **Issues:** [F-10](features/live-test-observations/F-10.md) · Based on L-04
+
+**Context:** A review is its own step, so each round of a stage and its review cost two passes against a run-wide limit of 20 that came from Ralph's single-threaded loop, where the review runs inside the stage's pass.
+
+**Decision:**
+- `--limit N` caps each step's passes. The run's loop is the most passes any one step has had.
+- No step is marked as a review: in a review loop both steps advance together, so the highest count is the number of rounds.
+- Defaults stay `--limit 20` and `--max-workers 1`. The docs suggest a lower limit with concurrency (for example 6 with 3 workers); users choose.
+
+**Consequences:**
+- Total sessions are bounded by about N × steps rather than N; reports show both the loop and the total.
+- Concurrent batches are bounded only by `--max-workers`.
+- Saved states need no migration: per-step counts come from each step's `attempt_history`.
 

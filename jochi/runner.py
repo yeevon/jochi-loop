@@ -294,7 +294,8 @@ class Runner:
         line = (
             f"- {datetime.now(timezone.utc).isoformat(timespec='seconds')} · {self.state['run_id']}"
             f" · agent {agent}"
-            f" · step {step_id} · pass {passes} · check exit {exit_code} · failure {failure or 'none'}"
+            f" · step {step_id} · pass {passes} · attempt {state_store.step_passes(self.state, step_id)}"
+            f" · check exit {exit_code} · failure {failure or 'none'}"
             f" · base {base[:12]}\n"
         )
         with progress.open('a', encoding='utf-8') as stream:
@@ -314,8 +315,8 @@ class Runner:
         """Run one pass, or one concurrent batch of passes when `max_workers` is above 1."""
         state = self.state
         state['agent'] = self.agent_name
-        # Passes are never cut below one so a direct call past the limit still runs one pass.
-        size = 1 if self.max_workers == 1 else max(1, min(self.max_workers, self.limit - state['passes']))
+        # The limit is per step (see record_pass), so a batch is bounded only by the worker count.
+        size = self.max_workers
         batch = state_store.ready_batch(state, self.workflow, size)
         if not batch:
             state['step_id'] = None
@@ -486,7 +487,8 @@ class Runner:
 
         self.keep_message(passes, message)
         self.log(step_id, passes, exit_code, log_failure, base)
-        if passes >= self.limit and not state['stop_reason']:
+        # Each step gets at most `limit` passes: stop once a step that must run again has used them.
+        if not state['stop_reason'] and state_store.steps_at_limit(state, self.workflow, self.limit):
             state['stop_reason'] = 'limit'
         if state['stop_reason']:
             state['finished'] = True
@@ -579,10 +581,11 @@ class Runner:
         previous = state_store.load_state(self.root)
         if self.resume:
             wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
-            if previous.get('passes', 0) >= self.limit:
+            at_limit = state_store.steps_at_limit(previous, resolved, self.limit)
+            if at_limit:
                 raise Stop(
-                    f"Run {previous['run_id']} already reached pass limit "
-                    f"({previous['passes']} >= {self.limit})"
+                    f"Run {previous['run_id']} already reached pass limit: step {at_limit[0]} has "
+                    f"{state_store.step_passes(previous, at_limit[0])} passes (limit {self.limit})"
                 )
             self._check_concurrency(resolved)
             self._require_tracked_agent_executable(agent_name, agent_entry)
@@ -628,10 +631,16 @@ class Runner:
                 except processes.Cancelled:
                     self.cancel_pass()
         step_label = self.state['step_id'] or 'complete'
+        at_limit = (
+            state_store.steps_at_limit(self.state, self.workflow, self.limit)
+            if self.state['stop_reason'] == 'limit' else []
+        )
         try:
+            for sid in at_limit:
+                self.out(f'Step {sid} reached the limit of {self.limit} passes')
             self.out(
                 f"Stopped: {self.state['stop_reason']} · {self.state['run_id']} · step {step_label}"
-                f" · {self.state['passes']} passes"
+                f" · loop {state_store.loop_count(self.state)} · {self.state['passes']} passes"
             )
         except OSError:
             pass  # the terminal was closed; the outcome is recorded in .jochi/ and on the run branch
@@ -661,7 +670,7 @@ class Runner:
         lines = [
             f'Run {run_id} · branch {branch} · workflow {wf_ref}',
             f'Agent: {agent_name} · command: {cmd_template}',
-            f'Pass limit: {self.limit}',
+            f'Pass limit: {self.limit} per step',
             f'Max workers: {self.max_workers}',
             'Protected: ' + ', '.join(self.protected_globs()),
         ]

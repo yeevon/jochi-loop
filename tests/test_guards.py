@@ -426,11 +426,11 @@ def invalid(message):
 
 
 class ResumeGuardTests(unittest.TestCase):
-    def unfinished_diamond(self, tmp, limit=1, **kwargs):
+    def unfinished_diamond(self, tmp, passes=1, **kwargs):
         h = RepoHarness(tmp, workflow=diamond_workflow(), actions=[
             {'write': {'out/lantern/roster.json': {'ok': True}}},
         ], **kwargs)
-        return h, h.run(limit=limit)
+        return h, h.run(limit=10, pause_after=passes)
 
     def commit_state(self, h, content):
         text = content if isinstance(content, str) else json.dumps(content, indent=2)
@@ -486,12 +486,17 @@ class ResumeGuardTests(unittest.TestCase):
 
     def test_completed_run_and_reached_pass_limit_are_refused_without_switching_branches(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = RepoHarness(tmp, actions=[{'write': OK_ONE}, {'write': {'out/alpha/two.json': {'ok': True}}}])
-            h.run(limit=1)
+            h = RepoHarness(tmp, actions=[
+                {'write': {'out/alpha/one.json': {'ok': False}}}, {'write': OK_ONE},
+                {'write': {'out/alpha/two.json': {'ok': True}}},
+            ])
+            self.assertEqual(h.run(limit=1)['stop_reason'], 'limit')
             h.git('switch', '-q', '-c', 'scratch')
             with self.assertRaises(jochi.Stop) as caught:
                 h.run(resume=True, limit=1)
-            self.assertEqual(str(caught.exception), 'Run run-001 already reached pass limit (1 >= 1)')
+            self.assertEqual(
+                str(caught.exception), 'Run run-001 already reached pass limit: step step1 has 1 passes (limit 1)'
+            )
             self.assertEqual(h.git('branch', '--show-current').strip(), 'scratch')
             h.git('switch', '-q', 'jochi/run-001')
             h.run(resume=True, limit=5)

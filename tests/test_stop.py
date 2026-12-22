@@ -52,7 +52,7 @@ class StopRequestTests(StopCase):
             state = h.run(limit=5, out=out.append)
             self.assert_stopped_quickly(started)
             self.assertEqual((state['stop_reason'], state['finished'], state['passes']), ('stopped', True, 1))
-            self.assertEqual(out[-1], f"Stopped: stopped · {state['run_id']} · step step2 · 1 passes")
+            self.assertEqual(out[-1], f"Stopped: stopped · {state['run_id']} · step step2 · loop 1 · 1 passes")
             saved = h.state()
             self.assertEqual((saved['passes'], saved['stop_reason'], saved['finished']), (1, None, False))
             self.assertEqual(h.git('branch', '--show-current').strip(), state['branch'])
