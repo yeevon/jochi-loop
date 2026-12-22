@@ -2,7 +2,7 @@
 
 Jochi Loop is a standalone, generic, agent-agnostic workflow runner evolved from the external `ralph` runner in `goblin-return-rpg`. The project was renamed from `ralph` to `jochi` in [Feature 05](05-rename-and-docs/FEATURE.md); Features 01 to 04 keep the old names (`ralph/`, `tools/ralph`, `.ralph/`) as history of what was built.
 
-See [story-pipeline-design.md](../design/story-pipeline-design.md) for the overall redesign context, [IDEAS.md](IDEAS.md) for deferred enhancements, and [backlog/README.md](backlog/README.md) for watchlist items to address only if real failures occur.
+See [story-pipeline-design.md](../design/story-pipeline-design.md) for the overall redesign context, [IDEAS.md](IDEAS.md) for deferred enhancements, [backlog/README.md](backlog/README.md) for watchlist items to address only if real failures occur, and [live-test-observations/README.md](live-test-observations/README.md) for issues observed in live tests.
 
 ## Build order
 
