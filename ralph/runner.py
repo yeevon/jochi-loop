@@ -158,8 +158,6 @@ class Runner:
 
     def invoke(self, text, label):
         """One fresh, non-resumed agent session. Its final message is kept for the record only."""
-        if self.agent_entry is None:
-            self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(self.state)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             prompt_path = tmp_path / 'prompt.md'
