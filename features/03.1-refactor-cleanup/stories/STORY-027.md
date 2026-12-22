@@ -1,6 +1,6 @@
 # STORY-027 · Add stdlib coverage tool `dev/coverage.py` with baseline save and compare
 
-**Proposed** · Phase A · Depends on: None · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase A · Depends on: None · [Feature 03.1](../FEATURE.md)
 
 Add a maintainer-only coverage tool built on the standard library `trace` module so Phase B can measure gaps and Phase C can prove the refactor did not reduce coverage, without adding any dependency.
 
