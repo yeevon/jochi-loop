@@ -103,11 +103,14 @@ def main():
     parser.add_argument("--save", metavar="PATH", help="write per-module results as JSON")
     parser.add_argument("--compare", metavar="PATH", help="exit non-zero if coverage regressed vs. saved JSON")
     args = parser.parse_args()
+    # Resolve before chdir into the scratch directory so relative paths mean what the caller typed.
+    save_path = Path(args.save).resolve() if args.save else None
+    compare_path = Path(args.compare).resolve() if args.compare else None
 
     baseline = None
-    if args.compare:
+    if compare_path:
         try:
-            baseline = json.loads(Path(args.compare).read_text())
+            baseline = json.loads(compare_path.read_text())
         except (OSError, json.JSONDecodeError) as exc:
             sys.exit(f"dev/coverage: cannot read baseline {args.compare}: {exc}")
 
@@ -118,8 +121,8 @@ def main():
         report = measure()
 
     print_report(report)
-    if args.save:
-        Path(args.save).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    if save_path:
+        save_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         print(f"saved {args.save}")
     if baseline is not None:
         regressions = compare(report, baseline)
