@@ -1,6 +1,6 @@
 # Feature 03.1 · Maintainer skills, gap coverage, and refactor
 
-**Proposed** · Depends on: [Feature 03](../03-dag-retrigger/FEATURE.md) · [Feature index](../README.md)
+**Implemented** · Depends on: [Feature 03](../03-dag-retrigger/FEATURE.md) · [Feature index](../README.md)
 
 As a maintainer, I want `jochi-loop` to have written engineering standards, a test suite that actually exercises every guard, and clean module boundaries, so Feature 04's concurrent isolated worktrees are built on code that is safe to change.
 
@@ -109,7 +109,7 @@ Recorded from `python3 -B dev/coverage.py --save dev/coverage-baseline.json` at 
 
 Pinned behavior worth a human decision (not filed as bugs): a valid `blocked.json` committed before a fresh run still costs one agent pass before the run stops `blocked` (`BlockerAndStopRuleTests`).
 
-## Merge notes (STORY-045, partial)
+## Merge notes (STORY-045)
 
 Verified on `refactor/03.1-cleanup` against `main` at the end of Phase B (`dc6a23c`):
 
@@ -117,7 +117,9 @@ Verified on `refactor/03.1-cleanup` against `main` at the end of Phase B (`dc6a2
 - **Output parity:** identical stub scenarios on `main` and the branch produced byte-identical normalized results (stdout lines, `--dry-run` and `--resume --dry-run` text, `.ralph/state.json`, `progress.md` lines without timestamps/SHAs, pass messages, commit subjects, CLI exit codes and stderr) for: two-step dry run, resume dry run, diamond retrigger, repeated failure, `check contract`, `blocked.json`, `checks modified`, tainted pass with invalid blocker, and a CLI run/resume/dry-run sequence.
 - **Coverage:** `dev/coverage.py --compare dev/coverage-baseline.json` passes; the baseline was re-saved with the new modules. Uncovered lines are `main()`/`__main__` (subprocess only) and `ralph/check.py`.
 - **Guard inventory** (`dev/skills/review/SKILL.md`), checked against `git diff main...HEAD -- ralph/`: dirty-tree refusal (`Runner.start`); protected-path halt and full revert (`workspace.enforce_paths`, `.ralph/**` via `RUNNER_PROTECTED`); outside-`writes` revert and `paths` finding, rename originals in `changed_paths`; `blocked.json` validation and both resume refusals (`state.refuse_blocked_resume`, called before and after the branch switch); `check-output` contract, `id` alias, owner validation, `check contract` halt (`checks`, `state.apply_check_result`); repeated-failure stops and resume memory reset (`state`); pass limit before the branch switch (`Runner.start`); workflow/params/agent conflict checks and state validation (`_prepare_config`, `state.validate_steps_state`); per-pass commit subject (`Runner.one_pass`); agent/check timeouts and executable/`cwd` validation; all eight CLI flags (`main()` untouched). No guard was removed. Three dead/duplicate guards were removed with proof (`Runner.run()` pass-limit check, lazy `_prepare_agent` in `invoke()`, and the duplicated `blocked.json` check, now one shared helper). The unreachable non-object-root check in `validate_steps_state` was kept because that function is now public and directly tested.
-- **Not yet done:** the real-agent diamond run with the `ralph/run-001` commit audit, any automated code-review pass, marking STORY-045 and Feature 03.1 `Implemented` in `features/README.md`, and the merge, which needs explicit approval.
+- **Real-agent diamond run:** `examples/diamond/` copied into a disposable git repo and run with `tools/ralph --param topic=lantern --agent codex --limit 12` from this branch. Completed in 6 passes (exit 0): roster, step_a, step_b, reviewer (finding owned by `step_a`: `peer_tag` mismatch), step_a, reviewer. Only the blamed step re-ran; roster and step_b ran once. `git log --format=%s <base>..ralph/run-001` shows exactly 6 commits, all starting with `ralph run-001 `; each commit touches only its step's `writes` file plus `.ralph/`; `.ralph/state.json` ends `complete` with every step `passed` and no findings; `progress.md` has 6 lines whose bases chain to the previous commit.
+- **Automated code review:** a high-effort review of `main...refactor/03.1-cleanup` reported no important findings.
+- **Merge:** pending explicit approval.
 
 ## Bugs
 

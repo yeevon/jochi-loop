@@ -13,7 +13,7 @@ Each feature must pass its automated suite and be proven on a real agent run bef
 | 01 | [Generic workflow runner](01-generic-workflow/FEATURE.md) | None | Implemented |
 | 02 | [Agent-agnostic execution and cross-agent resume](02-agent-agnostic/FEATURE.md) | 01 | Implemented |
 | 03 | [DAG scheduling and cross-step retriggering](03-dag-retrigger/FEATURE.md) | 02 | Implemented |
-| 03.1 | [Maintainer skills, gap coverage, and refactor](03.1-refactor-cleanup/FEATURE.md) | 03 | Proposed |
+| 03.1 | [Maintainer skills, gap coverage, and refactor](03.1-refactor-cleanup/FEATURE.md) | 03 | Implemented |
 | 04 | [Concurrent execution with isolated working copies](04-concurrent-isolation/FEATURE.md) | 03.1 | Proposed |
 
 ## Guiding decisions

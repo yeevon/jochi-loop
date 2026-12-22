@@ -1,6 +1,6 @@
 # STORY-045 · Verify refactor parity, run real diamond smoke test, and merge
 
-**Proposed** · Phase C · Depends on: [STORY-044](STORY-044.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase C · Depends on: [STORY-044](STORY-044.md) · [Feature 03.1](../FEATURE.md)
 
 Prove the refactor branch behaves identically to `main` before it merges and Feature 04 begins.
 
