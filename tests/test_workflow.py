@@ -342,6 +342,46 @@ class GlobMatchingTests(unittest.TestCase):
         self.assertFalse(wf.match_path('ax/b.json', 'a/**/b.json'))
 
 
+class GlobCompilationTests(unittest.TestCase):
+    def test_pattern_syntax_edge_cases_are_pinned(self):
+        cases = [
+            # (path, pattern, expected)
+            ('a1', 'a?', True),
+            ('a/', 'a?', False),
+            ('a/b', 'a?b', False),
+            ('b', '[abc]', True),
+            ('d', '[abc]', False),
+            ('d', '[!abc]', True),
+            ('a', '[!abc]', False),
+            ('a', '[^abc]', False),
+            (']', '[]]', True),
+            ('a', '[]a]', True),
+            ('b', '[!]a]', True),
+            ('a[b', 'a[b', True),  # unclosed '[' is literal
+            ('ab', 'a[b', False),
+            ('a.py', './a.py', True),
+            ('a.py', '././a.py', True),
+            ('', '', True),  # an empty pattern matches only the empty path
+            ('a', '', False),
+            ('x', '**', True),
+            ('a/b/c', '**', True),
+            ('a/b', 'a/**/b', True),  # '**' in the middle may match zero directories
+            ('a/x/y/b', 'a/**/b', True),
+            ('ax/b', 'a/**/b', False),
+            ('a', 'a/**', False),
+            ('a/b', 'a/**', True),
+            ('top.py', '**/top.py', True),
+            ('d/e/top.py', '**/top.py', True),
+            ('x', 'x/', True),  # trailing slash is stripped
+        ]
+        for path, pattern, expected in cases:
+            with self.subTest(path=path, pattern=pattern):
+                self.assertIs(wf.matches_any(path, [pattern]), expected)
+
+    def test_matches_any_is_false_for_no_patterns(self):
+        self.assertFalse(wf.matches_any('a', []))
+
+
 class PromptRenderingTests(unittest.TestCase):
     def test_prompt_renders_self_contained_with_and_without_findings(self):
         with tempfile.TemporaryDirectory() as tmp:

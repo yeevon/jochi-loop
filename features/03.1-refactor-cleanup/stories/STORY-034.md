@@ -1,6 +1,6 @@
 # STORY-034 · Characterize path enforcement: renames, staged and deleted files, directories, and globs
 
-**Proposed** · Phase B · Depends on: [STORY-033](STORY-033.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase B · Depends on: [STORY-033](STORY-033.md) · [Feature 03.1](../FEATURE.md)
 
 Pin the behavior of `Runner.changed()`, `Runner.revert()`, and glob matching before STORY-039 moves them into `ralph/workspace.py`. These are the guards that keep agents inside their `writes`, and most of their edge branches never execute today.
 

@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_RALPH = REPO_ROOT / 'tools/ralph'
 
 STUB = '''#!{python}
-import json, os, sys
+import json, os, subprocess, sys, time
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -73,6 +73,10 @@ for path, content in action.get('write', {{}}).items():
     target.write_text(content if isinstance(content, str) else json.dumps(content), encoding='utf-8')
 for path in action.get('delete', []):
     (root / path).unlink(missing_ok=True)
+for path in action.get('mkdir', []):
+    (root / path).mkdir(parents=True, exist_ok=True)
+for git_args in action.get('git', []):
+    subprocess.run(['git', '-C', str(root), *git_args], check=True, capture_output=True)
 
 message = action.get('message', 'Completed pass.\\n')
 if 'stderr' in action:
@@ -81,6 +85,9 @@ if out_file is not None and message is not None:
     out_file.write_text(message, encoding='utf-8')
 if to_stdout and message is not None:
     sys.stdout.write(message)
+sys.stdout.flush()
+if 'sleep' in action:
+    time.sleep(action['sleep'])
 sys.exit(action.get('exit', 0))
 '''
 
@@ -194,9 +201,10 @@ class RepoHarness:
     """Disposable target git repository with a real check subprocess and four stub agent modes.
 
     Queued check results (set_checks) override whatever files the scripted agent writes.
+    Agent actions: write, delete, mkdir, git (list of argument lists), message, stderr, exit, sleep.
     """
 
-    def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None, default_params=None):
+    def __init__(self, tmp, *, actions=(), check_queue=None, workflow=None, default_params=None, files=None):
         self.tmp = Path(tmp)
         self.root = self.tmp / 'target-repo'
         self.bin = self.tmp / 'bin'
@@ -218,6 +226,10 @@ class RepoHarness:
             )
             (self.root / step['prompt']).write_text(text, encoding='utf-8')
         (self.root / 'checks/verify.py').write_text(CHECK_SCRIPT, encoding='utf-8')
+        for rel, content in (files or {}).items():
+            target = self.root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding='utf-8')
         (self.root / 'workflow.json').write_text(json.dumps(wf_data, indent=2), encoding='utf-8')
 
         agents = {
