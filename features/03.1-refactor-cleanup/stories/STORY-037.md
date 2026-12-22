@@ -1,6 +1,6 @@
 # STORY-037 · Characterize resume guards and state-file validation
 
-**Proposed** · Phase B · Depends on: [STORY-036](STORY-036.md) · [Feature 03.1](../FEATURE.md)
+**Implemented** · Phase B · Depends on: [STORY-036](STORY-036.md) · [Feature 03.1](../FEATURE.md)
 
 Pin every resume guard and state-file validation error before STORY-041 moves them into `ralph/state.py` and STORY-043 consolidates the duplicate guards.
 

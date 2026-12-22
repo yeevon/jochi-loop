@@ -1,4 +1,5 @@
 """Characterization tests that pin current runner guard behavior (Feature 03.1 Phase B)."""
+import copy
 import json
 import os
 from pathlib import Path
@@ -380,6 +381,207 @@ class BlockerAndStopRuleTests(unittest.TestCase):
             self.assertEqual(h.git('rev-parse', 'HEAD'), head)
             self.assertEqual(h.state(), saved)
             h.assert_runner_commits(h.state(), base=h.base_sha)
+
+
+STATE_PATH = '.ralph/state.json'
+
+
+def invalid(message):
+    return f'Invalid state file {STATE_PATH}: {message}'
+
+
+class ResumeGuardTests(unittest.TestCase):
+    def unfinished_diamond(self, tmp, limit=1, **kwargs):
+        h = RepoHarness(tmp, workflow=diamond_workflow(), actions=[
+            {'write': {'out/lantern/roster.json': {'ok': True}}},
+        ], **kwargs)
+        return h, h.run(limit=limit)
+
+    def commit_state(self, h, content):
+        text = content if isinstance(content, str) else json.dumps(content, indent=2)
+        (h.root / STATE_PATH).parent.mkdir(exist_ok=True)
+        (h.root / STATE_PATH).write_text(text, encoding='utf-8')
+        h.git('add', STATE_PATH)
+        h.git('commit', '-q', '-m', 'state fixture')
+
+    def assertResumeStops(self, h, message, **options):
+        with self.assertRaises(ralph.Stop) as caught:
+            h.run(resume=True, limit=5, **options)
+        self.assertEqual(str(caught.exception), message)
+
+    def test_blocker_removed_on_current_branch_but_present_on_run_branch_is_caught_after_the_switch(self):
+        blocker = {'owner': 'step1', 'reason': 'Needs a decision', 'evidence': ['read the prompt']}
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=[{'write': {'blocked.json': blocker}}])
+            state = h.run(limit=5)
+            self.assertEqual(state['stop_reason'], 'blocked')
+            h.git('switch', '-q', '-c', 'scratch')
+            h.git('rm', '-q', 'blocked.json')
+            h.git('commit', '-q', '-m', 'drop blocker on scratch')
+            with self.assertRaisesRegex(ralph.Stop, 'remove blocked.json'):
+                h.run(resume=True, limit=5)
+            self.assertEqual(len(h.calls()), 1)
+            # Pinned: the guard fires after the branch switch, so the run branch is now checked out.
+            self.assertEqual(h.git('branch', '--show-current').strip(), 'ralph/run-001')
+
+    def test_resume_without_any_state_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            self.assertResumeStops(h, 'No unfinished run to resume')
+            self.assertEqual(h.calls(), [])
+
+    def test_unreadable_or_non_object_state_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp)
+            self.commit_state(h, '{not json')
+            with self.assertRaisesRegex(ralph.Stop, rf'^Unreadable state file {STATE_PATH}: '):
+                h.run(resume=True, limit=5)
+            self.commit_state(h, '[1]')
+            self.assertResumeStops(h, invalid('root must be a JSON object'))
+            self.assertEqual(h.calls(), [])
+
+    def test_empty_state_file_content_counts_as_no_run(self):
+        # Pinned: an empty JSON object or list is falsy, so it reads as "nothing to resume".
+        for content in ('{}', '[]'):
+            with self.subTest(content=content):
+                with tempfile.TemporaryDirectory() as tmp:
+                    h = RepoHarness(tmp)
+                    self.commit_state(h, content)
+                    self.assertResumeStops(h, 'No unfinished run to resume')
+
+    def test_completed_run_and_reached_pass_limit_are_refused_without_switching_branches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=[{'write': OK_ONE}, {'write': {'out/alpha/two.json': {'ok': True}}}])
+            h.run(limit=1)
+            h.git('switch', '-q', '-c', 'scratch')
+            with self.assertRaises(ralph.Stop) as caught:
+                h.run(resume=True, limit=1)
+            self.assertEqual(str(caught.exception), 'Run run-001 already reached pass limit (1 >= 1)')
+            self.assertEqual(h.git('branch', '--show-current').strip(), 'scratch')
+            h.git('switch', '-q', 'ralph/run-001')
+            h.run(resume=True, limit=5)
+            h.git('switch', '-q', '-c', 'scratch2')
+            self.assertResumeStops(h, 'Run run-001 is already complete')
+            self.assertEqual(h.git('branch', '--show-current').strip(), 'scratch2')
+
+    def test_deleted_run_branch_fails_with_a_git_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h, _ = self.unfinished_diamond(tmp)
+            h.git('switch', '-q', '-c', 'scratch')
+            h.git('branch', '-D', 'ralph/run-001')
+            with self.assertRaisesRegex(ralph.Stop, r'^git failed: switch -q ralph/run-001'):
+                h.run(resume=True, limit=5)
+
+    def test_state_file_validation_errors_use_exact_messages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h, base = self.unfinished_diamond(tmp)
+            record = {'pass': 1, 'agent': 'stdin_file', 'exit_code': 0, 'outcome': 'pass'}
+            finding = {'owner': 'step_a', 'reason': 'r'}
+
+            def step(sid, **changes):
+                def mutate(state):
+                    state['steps'][sid].update(changes)
+                return mutate
+
+            def drop_step_key(sid, key):
+                def mutate(state):
+                    del state['steps'][sid][key]
+                return mutate
+
+            def set_top(**changes):
+                return lambda state: state.update(changes)
+
+            def drop_top(key):
+                return lambda state: state.pop(key)
+
+            def all_passed(state):
+                for entry in state['steps'].values():
+                    entry['status'] = 'passed'
+
+            sa = "steps['step_a']"
+            cases = [
+                ('passes negative', set_top(passes=-1), invalid("'passes' must be a non-negative integer")),
+                ('passes bool', set_top(passes=True), invalid("'passes' must be a non-negative integer")),
+                ('passes not int', set_top(passes='1'), invalid("'passes' must be a non-negative integer")),
+                ('blank run_id', set_top(run_id=' '), invalid("'run_id' must be a non-empty string")),
+                ('blank branch', set_top(branch=''), invalid("'branch' must be a non-empty string")),
+                ('step not object', step_replace('step_a', 'x'), invalid("step 'step_a' state must be an object")),
+                ('findings not list', step('step_a', findings='x'), invalid(f'{sa}.findings must be a list')),
+                ('finding not object', step('step_a', findings=[1]), invalid(f'{sa}.findings[0] must be an object')),
+                ('finding missing owner', step('step_a', findings=[{'reason': 'r'}]),
+                 invalid(f"{sa}.findings[0] missing non-empty 'owner'")),
+                ('finding wrong owner', step('step_a', findings=[{'owner': 'step_b', 'reason': 'r'}]),
+                 invalid(f"{sa}.findings[0] owner 'step_b' does not match step 'step_a'")),
+                ('finding missing reason', step('step_a', findings=[{'owner': 'step_a'}]),
+                 invalid(f"{sa}.findings[0] missing non-empty 'reason'")),
+                ('finding blank check', step('step_a', findings=[dict(finding, check=' ')]),
+                 invalid(f"{sa}.findings[0] 'check' must be a non-empty string")),
+                ('retrigger_findings not list', step('step_a', retrigger_findings={}),
+                 invalid(f'{sa}.retrigger_findings must be a list')),
+                ('retrigger finding wrong owner', step('step_a', retrigger_findings=[{'owner': 'x', 'reason': 'r'}]),
+                 invalid(f"{sa}.retrigger_findings[0] owner 'x' does not match step 'step_a'")),
+                ('attempt_history not list', step('step_a', attempt_history={}),
+                 invalid(f'{sa}.attempt_history must be a list')),
+                ('attempt not object', step('step_a', attempt_history=['x']),
+                 invalid(f'{sa}.attempt_history[0] must be an object')),
+                ('attempt bad pass', step('step_a', attempt_history=[dict(record, **{'pass': 0})]),
+                 invalid(f'{sa}.attempt_history[0].pass must be an int >= 1')),
+                ('attempt bool pass', step('step_a', attempt_history=[dict(record, **{'pass': True})]),
+                 invalid(f'{sa}.attempt_history[0].pass must be an int >= 1')),
+                ('attempt bad agent', step('step_a', attempt_history=[dict(record, agent='')]),
+                 invalid(f'{sa}.attempt_history[0].agent must be non-empty')),
+                ('attempt bad exit_code', step('step_a', attempt_history=[dict(record, exit_code='0')]),
+                 invalid(f'{sa}.attempt_history[0].exit_code must be an int')),
+                ('attempt bad outcome', step('step_a', attempt_history=[dict(record, outcome=' ')]),
+                 invalid(f'{sa}.attempt_history[0].outcome must be non-empty')),
+                ('missing last_failure', drop_step_key('step_a', 'last_failure'),
+                 invalid(f"{sa} missing 'last_failure'")),
+                ('blank last_failure', step('step_a', last_failure=' '),
+                 invalid(f'{sa}.last_failure must be null or non-empty string')),
+                ('retrigger_failures not object', step('step_a', retrigger_failures=[]),
+                 invalid(f'{sa}.retrigger_failures must be an object')),
+                ('blank retrigger fid', step('roster', retrigger_failures={'step_a': ' '}),
+                 invalid("steps['roster'].retrigger_failures['step_a'] must be a non-empty string")),
+                ('all passed but unfinished', all_passed,
+                 f'Inconsistent DAG state in {STATE_PATH}: all steps are passed on an unfinished run'),
+                ('missing workflow', drop_top('workflow'), 'Invalid state file: missing workflow or params'),
+                ('missing params', drop_top('params'), 'Invalid state file: missing workflow or params'),
+            ]
+            for label, mutate, message in cases:
+                with self.subTest(label):
+                    bad = copy.deepcopy(base)
+                    mutate(bad)
+                    self.commit_state(h, bad)
+                    self.assertResumeStops(h, message)
+            self.assertEqual(len(h.calls()), 1)
+
+    def test_saved_agent_missing_from_current_agents_falls_back_to_default_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=diamond_workflow(), actions=[
+                {'write': {'out/lantern/roster.json': {'ok': True}}},
+                {'write': {'out/lantern/part_a.json': {'ok': True}}},
+            ])
+            first = h.run(agent='arg_stdout', limit=1)
+            self.assertEqual(first['agent'], 'arg_stdout')
+            agents_path = h.root / 'agents.json'
+            config = json.loads(agents_path.read_text(encoding='utf-8'))
+            config['agents'] = {'stdin_file': config['agents']['stdin_file']}
+            agents_path.write_text(json.dumps(config), encoding='utf-8')
+            h.git('add', 'agents.json')
+            h.git('commit', '-q', '-m', 'drop agents')
+            resumed = h.run(resume=True, limit=2, manual_subjects=('drop agents',))
+            self.assertEqual(resumed['agent'], 'stdin_file')
+
+    def test_blank_agent_name_is_rejected_on_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h, _ = self.unfinished_diamond(tmp)
+            self.assertResumeStops(h, 'Agent name must be a non-empty string', agent='')
+
+
+def step_replace(sid, value):
+    def mutate(state):
+        state['steps'][sid] = value
+    return mutate
 
 
 if __name__ == '__main__':
