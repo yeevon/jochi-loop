@@ -120,6 +120,16 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 | Refuse to run on a dirty tree | Rejected | The runner already does. The bug happens mid-pass, when the tree is dirty by design. |
 | Ask target repos to avoid unusual file names, or set `core.quotepath=false` | Rejected | A rule for authors (L-04), and `core.quotepath=false` still quotes names with quotes, backslashes or control characters. |
 
+### F-19 · The undo in `--run-check` fails when `.git` is read-only
+
+**Status:** Fixed in F-19 fix
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Write HEAD's content into the working tree; use the index only to unstage what the check staged; no optional locks | Chosen | Needs no write to `.git`, keeps checkout's filters and modes, and works in any sandbox that lets the agent edit its files. |
+| Tell users to give agents write access to `.git` | Rejected | A rule for authors (L-04), and the sandbox may not allow it. |
+| Leave the undo to the runner after the pass | Rejected | The agent would see the check's writes and could fail its pass on them, which is what F-04 fixed. |
+
 ### F-16, F-17 · A killed check leaves its writes; `--timeout` does not bound `--run-check`
 
 **Status:** Fixed in 9e9b099 ([STORY-060](features/live-test-observations/stories/STORY-060.md))

@@ -16,16 +16,51 @@ from jochi.workflow import Stop, has_wildcard, load_json, matches_any, writes_ma
 
 _RUN_NUM = re.compile(r'^run-(\d+)$')
 IGNORED_NOTICE_LIMIT = 10
+# F-19: `git status` otherwise refreshes the index opportunistically, which an agent's sandbox may forbid.
+GIT_ENV = dict(os.environ, GIT_OPTIONAL_LOCKS='0')
 
 
 def git(workdir, *args, check=True):
     # A new session keeps Ctrl-C and a terminal hangup, meant for the runner, from killing git mid-commit.
     result = subprocess.run(
         ['git', '-C', str(workdir), *args], capture_output=True, text=True, start_new_session=True,
+        env=GIT_ENV,
     )
     if check and result.returncode:
         raise Stop('git failed: ' + ' '.join(args) + ' ' + result.stderr.strip())
     return result.stdout
+
+
+def _head_content(root, path, oid):
+    """The bytes checkout would write for `path` (blob `oid`), with eol and content filters applied."""
+    result = subprocess.run(
+        ['git', '-C', str(root), 'cat-file', '--filters', f'--path={path}', oid],
+        capture_output=True, start_new_session=True, env=GIT_ENV,
+    )
+    if result.returncode:
+        raise Stop(f'git failed: cat-file {path} ' + result.stderr.decode(errors='replace').strip())
+    return result.stdout
+
+
+def _write_from_head(root, path, mode, oid):
+    """Put HEAD's version of `path` in the working tree without writing to `.git` (F-19)."""
+    if mode == '160000':
+        return  # a submodule: its commit lives in the index, not in a file here
+    target = root / path
+    data = _head_content(root, path, oid)
+    # Replaced, not written into, as checkout does: a read-only file or a symlink must not get in the way.
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+    else:
+        target.unlink(missing_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if mode == '120000':
+        os.symlink(os.fsdecode(data), target)
+        return
+    # The umask sets the permissions, as for checkout; HEAD's mode decides only whether it is executable.
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777 if mode == '100755' else 0o666)
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(data)
 
 
 def changed_paths(workdir):
@@ -70,11 +105,22 @@ def _remove_empty_parents(root, target):
 
 
 def revert_paths(workdir, paths):
-    """Restore tracked paths from HEAD and delete (and unstage) paths HEAD does not have."""
+    """Restore tracked paths from HEAD and delete (and unstage) paths HEAD does not have.
+
+    Nothing here writes to `.git` unless the paths were staged, which only a process that can write
+    `.git` could have done (F-19).
+    """
     root = Path(workdir)
     # -z: without it git quotes unusual names (non-ASCII, quotes, backslashes), so they never match.
-    head_tracked = set(filter(None, git(root, 'ls-tree', '-r', '-z', '--name-only', 'HEAD', check=False).split('\0')))
+    head_tracked = {}
+    for record in filter(None, git(root, 'ls-tree', '-r', '-z', 'HEAD', check=False).split('\0')):
+        meta, path = record.split('\t', 1)
+        mode, _kind, oid = meta.split(' ')
+        head_tracked[path] = (mode, oid)
     staged = set(filter(None, git(root, 'ls-files', '-z', check=False).split('\0')))
+    staged_changes = set(filter(None, git(
+        root, 'diff', '--cached', '--no-renames', '--name-only', '-z', 'HEAD', check=False,
+    ).split('\0')))
     untracked = [p for p in paths if p not in head_tracked]
     tracked = [p for p in paths if p in head_tracked]
     # Longest first so nested entries go before their parents.
@@ -88,7 +134,9 @@ def revert_paths(workdir, paths):
             target.unlink(missing_ok=True)
         _remove_empty_parents(root, target)
     for path in tracked:
-        git(root, 'checkout', 'HEAD', '--', path)
+        if path in staged_changes:
+            git(root, '--literal-pathspecs', 'reset', '-q', 'HEAD', '--', path)
+        _write_from_head(root, path, *head_tracked[path])
 
 
 def _snapshot(target):
@@ -144,17 +192,26 @@ def run_without_trace(workdir, command, *, timeout, groups=None):
             entry.write_text('', encoding='utf-8')
             recorded.append(entry)
 
+    exit_code = None
     try:
-        return processes.run_group(
+        exit_code = processes.run_group(
             command, shell=True, cwd=root, timeout=timeout, should_stop=lambda: False,
             capture=False, on_start=record,
         ).returncode
+        return exit_code
     finally:
         for entry in recorded:
             entry.unlink(missing_ok=True)
-        revert_paths(root, [path for path in changed_paths(root) if path not in before])
-        for path, saved in before.items():
-            _restore_snapshot(root, path, saved)
+        try:
+            revert_paths(root, [path for path in changed_paths(root) if path not in before])
+            for path, saved in before.items():
+                _restore_snapshot(root, path, saved)
+        except (Stop, OSError) as exc:
+            # F-19: say the undo failed, so the agent does not take it for the check's own result.
+            ran = f'exited {exit_code}' if exit_code is not None else 'did not finish'
+            raise Stop(
+                f'The check {ran}, but undoing its file changes failed, so they are still in the working tree: {exc}'
+            ) from exc
 
 
 def stop_request_path(workdir):

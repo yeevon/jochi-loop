@@ -1,4 +1,5 @@
 """Direct unit tests for jochi.workspace against throwaway git directories."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -213,6 +214,107 @@ class RunWithoutTraceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(workspace.Stop, r'^git failed: rev-parse --show-toplevel'):
                 workspace.run_without_trace(tmp, 'true', timeout=30)
+
+
+
+@contextlib.contextmanager
+def read_only(path):
+    """Remove write permission under `path` for the block, then give it back so cleanup can delete it."""
+    set_writable(path, False)
+    try:
+        yield
+    finally:
+        set_writable(path, True)
+
+
+def set_writable(path, writable):
+    """Add or remove write permission on `path` and everything under it."""
+    for entry in [Path(path), *Path(path).rglob('*')]:
+        if entry.is_symlink():
+            continue
+        mode = entry.stat().st_mode
+        entry.chmod(mode | 0o200 if writable else mode & ~0o222)
+
+
+@unittest.skipIf(os.geteuid() == 0, 'root ignores file permissions')
+class ReadOnlyGitTests(unittest.TestCase):
+    # F-19: an agent's sandbox may make .git read-only; the undo in --run-check must not need to write it.
+    CHECK = (
+        "import os, pathlib, sys; p = pathlib.Path; "
+        "p('notes.txt').write_text('check\\n'); "
+        "os.remove('kept.txt'); "
+        "os.chmod('run.sh', 0o644); "
+        "p('\u0444\u0430\u0439\u043b \u00e9.txt').write_text('check\\n'); "
+        "os.remove('link'); p('link').write_text('check\\n'); "
+        "p('ro.txt').write_text('check\\n'); os.chmod('ro.txt', 0o444); "
+        "p('new.txt').write_text('check\\n'); "
+        "sys.exit(3)"
+    )
+
+    def repo(self, tmp):
+        root = init_repo(tmp, {'kept.txt': 'head\n', 'run.sh': 'echo head\n', 'ro.txt': 'head\n',
+                               'файл é.txt': 'head\n'})
+        os.chmod(root / 'run.sh', 0o755)
+        os.symlink('notes.txt', root / 'link')
+        workspace.git(root, 'add', '-A')
+        workspace.git(root, 'commit', '-q', '-m', 'modes and link')
+        return root
+
+    def assert_matches_head(self, root):
+        self.assertEqual((root / 'notes.txt').read_text(encoding='utf-8'), NOTES)
+        self.assertEqual((root / 'kept.txt').read_text(encoding='utf-8'), 'head\n')
+        self.assertEqual((root / 'файл é.txt').read_text(encoding='utf-8'), 'head\n')
+        self.assertEqual((root / 'ro.txt').read_text(encoding='utf-8'), 'head\n')
+        self.assertTrue(os.access(root / 'run.sh', os.X_OK))
+        self.assertTrue((root / 'link').is_symlink())
+        self.assertEqual(os.readlink(root / 'link'), 'notes.txt')
+        self.assertFalse((root / 'new.txt').exists())
+        self.assertEqual(workspace.changed_paths(root), [])
+
+    def test_the_undo_needs_no_write_access_to_git(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            index = (root / '.git/index').read_bytes()
+            with read_only(root / '.git'):
+                code = workspace.run_without_trace(root, f'{sys.executable} -c "{self.CHECK}"', timeout=30)
+                self.assertEqual(code, 3)
+                self.assert_matches_head(root)
+            self.assertEqual((root / '.git/index').read_bytes(), index)
+            self.assertFalse((root / '.git/index.lock').exists())
+
+    def test_the_cli_form_agents_use_works_with_a_read_only_git(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            with read_only(root / '.git'):
+                result = subprocess.run(
+                    [str(Path(__file__).resolve().parents[1] / 'tools/jochi-loop'), '--run-check',
+                     f'{sys.executable} -c "{self.CHECK}"'],
+                    cwd=root, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(result.stderr, '')
+                self.assert_matches_head(root)
+
+    def test_a_file_the_check_staged_is_unstaged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            check = f"{sys.executable} -c \"import pathlib; pathlib.Path('notes.txt').write_text('check')\" && git add notes.txt"
+            self.assertEqual(workspace.run_without_trace(root, check, timeout=30), 0)
+            self.assertEqual((root / 'notes.txt').read_text(encoding='utf-8'), NOTES)
+            self.assertEqual(workspace.changed_paths(root), [])
+
+    def test_a_failed_undo_is_reported_apart_from_the_checks_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(tmp, {'sub/f.txt': 'head\n'})
+            check = f"{sys.executable} -c \"import os; os.remove('sub/f.txt'); os.chmod('sub', 0o555)\""
+            try:
+                with self.assertRaises(workspace.Stop) as caught:
+                    workspace.run_without_trace(root, check, timeout=30)
+            finally:
+                set_writable(root / 'sub', True)
+            self.assertTrue(str(caught.exception).startswith(
+                'The check exited 0, but undoing its file changes failed, so they are still in the working tree: '
+            ), str(caught.exception))
 
 
 class NextRunIdAndCommitTests(unittest.TestCase):
