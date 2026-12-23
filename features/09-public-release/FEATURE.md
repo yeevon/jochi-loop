@@ -49,9 +49,9 @@ Done (documentation):
 - The reference material moved to `docs/reference.md`; no other doc linked into the moved README sections.
 - The Google Doc ID removed from the live-test index.
 - `AGENTS.md` names `docs/reference.md` as the user contract to keep current.
+- `LICENSE`: MIT, linked from the README.
 
 Still open:
-- `LICENSE` (owner to choose).
 - Trial target name and `design/story-pipeline-design.md`: kept as history for now; the README itself names no private project.
 - What "jochi" refers to, for the README.
 - `examples/demo` with a stand-in agent, then lead the quick start with it.

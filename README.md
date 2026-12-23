@@ -135,3 +135,7 @@ Modules (`workflow` is the base; `runner` is the top):
 | `jochi/state.py` | `.jochi/` paths, persistence, scheduling, validation, pass transitions |
 | `jochi/runner.py` | `Runner` orchestration and the CLI |
 | `jochi/check.py` | The gate command: runs the test modules listed in `jochi/requirements.json` |
+
+## License
+
+[MIT](LICENSE)
