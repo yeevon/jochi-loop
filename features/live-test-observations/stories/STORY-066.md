@@ -1,6 +1,6 @@
 # STORY-066 · Command steps run a command instead of an agent
 
-**Implemented** · Origin: [F-07](../F-07.md), [F-08](../F-08.md) · Decision: [D-12](../../../LESSONS.md#d-12--command-steps-run-a-command-instead-of-an-agent)
+**Implemented** (c2af204) · Origin: [F-07](../F-07.md), [F-08](../F-08.md) · Decision: [D-12](../../../LESSONS.md#d-12--command-steps-run-a-command-instead-of-an-agent)
 
 Setup before the first agent, and mechanical steps between stages, become steps of their own instead of side effects of checks.
 

@@ -193,7 +193,7 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 
 ### F-07 and F-08 · No run-start hook; no step without an agent
 
-**Status:** Fixed in [STORY-066](features/live-test-observations/stories/STORY-066.md)
+**Status:** Fixed in c2af204 ([STORY-066](features/live-test-observations/stories/STORY-066.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
