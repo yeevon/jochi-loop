@@ -1,6 +1,6 @@
 # Feature 09 · Public release and portfolio readiness
 
-**Proposed** · Depends on: [Feature 05](../05-rename-and-docs/FEATURE.md) and the [live-test fixes](../live-test-observations/README.md); independent of Features 06 to 08, so it may be done before them · [Feature index](../README.md)
+**In progress** · Depends on: [Feature 05](../05-rename-and-docs/FEATURE.md) and the [live-test fixes](../live-test-observations/README.md); independent of Features 06 to 08, so it may be done before them · [Feature index](../README.md)
 
 As the owner, I want the GitHub repository ready to make public, so a reviewer who has never heard of the project understands in a minute what it does and why, can see it run without an agent CLI or quota, and finds evidence of the engineering behind it.
 
@@ -42,6 +42,22 @@ The README is an accurate reference manual but a weak front page: the first scre
 - A read-through by someone new to the project: they can say what it does, run the demo, and find the reference, using only the README.
 - The four verification commands pass and leave no `.jochi/`.
 
+## Progress
+
+Done (documentation):
+- README rewritten as a front page: problem statement, mermaid diagram, features, quick start, an example run, engineering highlights with decision links, real-world results, how it was built, and the requirements and platforms.
+- The reference material moved to `docs/reference.md`; no other doc linked into the moved README sections.
+- The Google Doc ID removed from the live-test index.
+- `AGENTS.md` names `docs/reference.md` as the user contract to keep current.
+
+Still open:
+- `LICENSE` (owner to choose).
+- Trial target name and `design/story-pipeline-design.md`: kept as history for now; the README itself names no private project.
+- What "jochi" refers to, for the README.
+- `examples/demo` with a stand-in agent, then lead the quick start with it.
+- CI workflow and badges; then state the minimum Python version CI verifies.
+- A link check for README and reference anchors.
+
 ## Stories
 
-*To be broken down when this feature starts.*
+*To be broken down as the remaining items start.*

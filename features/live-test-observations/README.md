@@ -1,6 +1,6 @@
 # Live Test Observations
 
-Issues observed while using jochi-loop on a real target repo. Source: the live friction log, a Google Doc that is actively updated (`jochi-loop friction log (goblin-return-rpg trial)`, doc id `1tRGk5edA6bhcMsNAsxGgiB_8mHNy593tBZzb7lG18Ig`). The doc is only where test results from the trial are dropped so they can be synced here. Status, fixes and decisions are tracked in this folder and in [LESSONS.md](../../LESSONS.md).
+Issues observed while using jochi-loop on a real target repo. Source: a live friction log kept during the trial. The doc is only where test results from the trial are dropped so they can be synced here. Status, fixes and decisions are tracked in this folder and in [LESSONS.md](../../LESSONS.md).
 
 ## Trial
 

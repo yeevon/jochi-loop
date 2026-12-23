@@ -2,7 +2,7 @@
 
 `jochi-loop` is a standalone, generic workflow runner (`jochi/`, CLI `tools/jochi-loop`). It starts one fresh agent session per pass and decides continuation from external checks. Its only contract with a target repo is `workflow.json` plus agent configuration (`agents.json`). It knows nothing about stories, games, or any other domain.
 
-Feature, story, and bug docs live in `features/` (index: `features/README.md`).
+Feature, story, and bug docs live in `features/` (index: `features/README.md`). The README is the overview; the full user contract is in `docs/reference.md`. Keep both in step with behavior changes.
 
 ## Code standards
 - Standard library only. No new dependencies.
