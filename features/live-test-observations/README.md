@@ -47,9 +47,9 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-20](F-20.md) | A run of only command steps still needs a working agent | Fixed (41a2437) | | F-07, F-08 |
 | [F-21](F-21.md) | The stop line says `step complete` when a run is stopped before its first pass | Fixed (41a2437) | | [STORY-060](stories/STORY-060.md) |
 | [F-22](F-22.md) | The built-in agent list has no entry for agy, and its gemini entry no longer works | Fixed (41a2437) | | F-19 |
-| [F-23](F-23.md) | A step var whose value contains a placeholder is never resolved | Confirmed | | F-03 |
-| [F-24](F-24.md) | A misspelled placeholder in a prompt file stays as literal text without a warning | Confirmed | | F-03 |
-| [F-25](F-25.md) | A `repeated` stop names only a hash, so a producer and reviewer disagreeing takes digging to see | Open | | F-09, F-11 |
+| [F-23](F-23.md) | A step var whose value contains a placeholder is never resolved | Fixed (F-23 to F-25 fix) | | F-03 |
+| [F-24](F-24.md) | A misspelled placeholder in a prompt file stays as literal text without a warning | Fixed (F-23 to F-25 fix) | | F-03 |
+| [F-25](F-25.md) | A `repeated` stop names only a hash, so a producer and reviewer disagreeing takes digging to see | Fixed (F-23 to F-25 fix) | | F-09, F-11 |
 
 ## Setup effort (from the trial)
 

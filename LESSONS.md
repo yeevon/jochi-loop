@@ -120,6 +120,16 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 | Refuse to run on a dirty tree | Rejected | The runner already does. The bug happens mid-pass, when the tree is dirty by design. |
 | Ask target repos to avoid unusual file names, or set `core.quotepath=false` | Rejected | A rule for authors (L-04), and `core.quotepath=false` still quotes names with quotes, backslashes or control characters. |
 
+### F-23, F-24, F-25 · Gaps from testing vars, and an opaque repeated stop
+
+**Status:** Fixed in F-23 to F-25 fix
+
+| Issue | Fix | Reason |
+| --- | --- | --- |
+| F-23: a var value's placeholders were never filled in | Fill them in from parameters and computed parameters | A per-step path built from a parameter is the common case; the agent was guessing the value. |
+| F-24: a misspelled prompt placeholder passed silently | Warn in `--dry-run`; do not refuse | Prompt files may contain braces, so refusing would break valid prompts. |
+| F-25: a `repeated` stop gave only a hash | Name the reporter, the owner, the findings, and a fix that changed no files | A producer and a reviewer disagreeing needs a person; the stop should say so without digging through files and commits. |
+
 ### F-02, F-03 · Derived parameters and per-step values
 
 **Status:** Fixed in 74041ea

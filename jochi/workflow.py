@@ -102,6 +102,11 @@ def substitute_known(text, values):
     return _PLACEHOLDER_IN_TEXT.sub(lambda m: str(values[m.group(1)]) if m.group(1) in values else m.group(0), text)
 
 
+def unknown_placeholders(text, values):
+    """Placeholder-shaped `{name}` tokens in prompt text that `values` does not define, in order (F-24)."""
+    return list(dict.fromkeys(m.group(1) for m in _PLACEHOLDER_IN_TEXT.finditer(text) if m.group(1) not in values))
+
+
 def _require_non_empty_str(value, label):
     if not isinstance(value, str) or not value.strip():
         raise Stop(f'{label} must be a non-empty string')
@@ -212,6 +217,8 @@ def load_workflow(root, spec='workflow.json'):
                 raise Stop(f"Step {step_id!r} variable {name!r} has the same name as a workflow parameter")
             if not isinstance(value, str):
                 raise Stop(f"Step {step_id!r} variable {name!r} must be a string")
+            # F-23: a value may use parameters and computed parameters, filled in when the run resolves.
+            substitute(value, names, None, context=f"step {step_id!r} variable {name!r}")
             step_vars[name] = value
         step_names = [*names, *step_vars]
 
@@ -386,7 +393,11 @@ def resolve_workflow(root, workflow, params, compute=None):
     resolved_steps = []
     for step in workflow['steps']:
         step_id = step['id']
-        step_values = {**values, **step['vars']}
+        step_vars = {
+            name: substitute(value, names, values, context=f"step {step_id!r} variable {name!r}")
+            for name, value in step['vars'].items()
+        }
+        step_values = {**values, **step_vars}
         step_names = list(step_values)
         prompt_rel = run = None
         if step['prompt'] is not None:
@@ -403,7 +414,7 @@ def resolve_workflow(root, workflow, params, compute=None):
         if step['check'] is not None:
             check = substitute(step['check'], step_names, step_values, context=f"step {step_id!r} 'check'")
         resolved = dict(step)
-        resolved.update(prompt=prompt_rel, run=run, writes=writes, check=check, after=list(step['after']))
+        resolved.update(vars=step_vars, prompt=prompt_rel, run=run, writes=writes, check=check, after=list(step['after']))
         resolved_steps.append(resolved)
 
     return {

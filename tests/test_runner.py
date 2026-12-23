@@ -784,14 +784,44 @@ class RecurringFailureTests(unittest.TestCase):
             fid = jochi.failure_id([{'owner': 'step1', 'check': 'a'}])
             self.assertEqual((state['stop_reason'], state['passes']), (f'repeated {fid}', 10))
             self.assertEqual(state['steps']['step2']['failure_counts'][fid], 3)
-            self.assertEqual(out[-3:-1], [
+            self.assertEqual(out[-4:-1], [
                 f'Step step2 failed with {fid} 3 times since it last passed',
+                'Step step2 sent the same findings to step1 again: a',
                 f"Stopped: repeated {fid} · run-001 · step step1 · loop 5 · 10 passes",
             ])
 
             # Resuming forgets the counts, as it forgets the back-to-back memory.
             resumed = h.run(resume=True, limit=20)
             self.assertEqual((resumed['stop_reason'], resumed['passes']), ('complete', 14))
+
+    def test_a_repeated_stop_names_the_findings_and_a_fix_that_changed_nothing(self):
+        # F-25: the stop says who sent which findings back, and that the step sent to changed no files.
+        findings = [{'owner': 'step1', 'check': 'a', 'reason': 'r'}, {'owner': 'step1', 'reason': 'Too short\nmore'}]
+        with tempfile.TemporaryDirectory() as tmp:
+            workflow = two_step_workflow()
+            workflow['steps'][1]['after'] = ['step1']
+            h = RepoHarness(tmp, workflow=workflow, actions=[
+                {'write': {'out/alpha/one.json': {'ok': True}}}, {'write': {'out/alpha/two.json': {'ok': True}}},
+                {}, {},
+            ], check_queue=[{'exit': 0}, {'exit': 1, 'findings': findings}, {'exit': 0}, {'exit': 1, 'findings': findings}])
+            out = []
+            state = h.run(limit=20, out=out.append)
+            self.assertTrue(state['stop_reason'].startswith('repeated '), state['stop_reason'])
+            self.assertEqual(out[-3], "Step step2 sent the same findings to step1 again: a, Too short "
+                                      "(step1's last pass changed no files)")
+
+    def test_a_repeated_failure_of_the_step_itself_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=[
+                {'write': {'out/alpha/one.json': {'ok': False}}}, {'write': {'out/alpha/one.json': {'ok': False, 'n': 2}}},
+            ])
+            out = []
+            state = h.run(limit=20, out=out.append)
+            self.assertTrue(state['stop_reason'].startswith('repeated '), state['stop_reason'])
+            self.assertEqual(out[-3], 'Step step1 failed with the same findings again: content')
+            runner = h.runner()
+            runner.state = state
+            self.assertIsNone(runner.explain_repeat('no-such-failure'))
 
     def test_failures_that_keep_changing_run_to_the_limit(self):
         plan = []

@@ -146,7 +146,10 @@ def shared_prompt_workflow():
             'steps': [step('1', []), step('2', ['part-1'])]}
 
 
-SHARED_PROMPT = {'prompts/part.md': 'Write out/{item}/part-{part}.json for part {part}; leave {other} as is.\n'}
+SHARED_PROMPT = {'prompts/part.md': 'Write out/{item}/part-{part}.json for part {part}; leave {other} as is.\n'
+                                     'Example: {"ok": true}\n'}
+UNKNOWN_WARNING = ('  warning: the prompt file leaves {other} as written '
+                   '(not a parameter, computed parameter, or var of this step)')
 
 
 class StepVarsTests(unittest.TestCase):
@@ -158,14 +161,44 @@ class StepVarsTests(unittest.TestCase):
                 {'write': {'out/alpha/part-2.json': {'ok': True}}},
             ])
             preview = h.dry_run()
-            self.assertIn('  vars: part=2\n  prompt: prompts/part.md\n  writes: out/alpha/part-2.json\n'
+            # F-24: a placeholder the step does not define is a warning; JSON braces are not placeholders.
+            self.assertIn(f'  vars: part=2\n  prompt: prompts/part.md\n{UNKNOWN_WARNING}\n'
+                          '  writes: out/alpha/part-2.json\n'
                           f'  check: {PY} checks/verify.py part-2 out/alpha/part-2.json', preview)
+            self.assertEqual(preview.count('  warning:'), 2)
             state = h.run(limit=5)
             self.assertEqual(state['stop_reason'], 'complete')
             prompts = [call['prompt'] for call in h.calls()]
             self.assertIn('Write out/alpha/part-1.json for part 1; leave {other} as is.', prompts[0])
             self.assertIn('- item: alpha\n- part: 1', prompts[0])
             self.assertIn('Write out/alpha/part-2.json for part 2;', prompts[1])
+
+    def test_a_var_value_may_use_parameters_and_computed_parameters(self):
+        # F-23: a var value's placeholders are filled in, so the prompt, writes and check get the real path.
+        with tempfile.TemporaryDirectory() as tmp:
+            workflow = shared_prompt_workflow()
+            workflow['computed'] = {'kind': 'echo notes'}
+            for n, step in enumerate(workflow['steps'], start=1):
+                step['vars']['target'] = f'out/{{item}}/{{kind}}-{n}.json'
+                step['writes'] = ['{target}']
+                step['check'] = f'{PY} checks/verify.py {step["id"]} {{target}}'
+            h = RepoHarness(tmp, workflow=workflow, files={'prompts/part.md': 'Write {target}.\n'}, actions=[
+                {'write': {'out/alpha/notes-1.json': {'ok': True}}},
+            ])
+            preview = h.dry_run()
+            self.assertIn('  vars: part=1, target=out/alpha/notes-1.json\n', preview)
+            self.assertIn('  writes: out/alpha/notes-1.json\n', preview)
+            self.assertNotIn('warning', preview)
+            h.run(limit=5, pause_after=1)
+            prompt = h.calls()[0]['prompt']
+            self.assertIn('Write out/alpha/notes-1.json.', prompt)
+            self.assertIn('- target: out/alpha/notes-1.json', prompt)
+            self.assertEqual(h.state()['steps']['part-1']['findings'], [])
+
+            workflow['steps'][1]['vars']['target'] = 'out/{part}.json'
+            h.root.joinpath('workflow.json').write_text(json.dumps(workflow), encoding='utf-8')
+            with self.assertRaisesRegex(jochi.Stop, "Unknown placeholder \\{part\\} in step 'part-2' variable 'target'"):
+                h.dry_run()
 
     def test_a_write_group_may_use_the_steps_vars(self):
         with tempfile.TemporaryDirectory() as tmp:

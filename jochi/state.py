@@ -333,6 +333,20 @@ def recurring_failure(state, fid):
     return None
 
 
+def repeated_findings(state, fid):
+    """Return (owner, reporter, findings) for the findings behind a `repeated <fid>` stop, else None (F-25).
+
+    `reporter` is the step whose check sent them back to `owner`, or `owner` itself.
+    """
+    for sid, entry in state['steps'].items():
+        if entry['retrigger_findings'] and failure_id(entry['retrigger_findings']) == fid:
+            reporter = next((r for r, f in entry['retrigger_failures'].items() if f == fid), sid)
+            return sid, reporter, entry['retrigger_findings']
+        if entry['findings'] and failure_id(entry['findings']) == fid:
+            return sid, sid, entry['findings']
+    return None
+
+
 def _tainted_pass(state, step_id, guard_findings, check_findings):
     # A path or blocker violation never retriggers upstream: only self-owned findings are kept.
     step_state = state['steps'][step_id]

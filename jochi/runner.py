@@ -42,6 +42,7 @@ from jochi.workflow import (
     refuse_overlapping_writes,
     resolve_workflow,
     substitute_known,
+    unknown_placeholders,
 )
 
 RUNNER_PROTECTED = ('.jochi/**', '.jochi')
@@ -783,6 +784,10 @@ class Runner:
             if recurring:
                 sid, count = recurring
                 self.out(f'Step {sid} failed with {repeated_fid} {count} times since it last passed')
+            if repeated_fid != self.state['stop_reason']:
+                explained = self.explain_repeat(repeated_fid)
+                if explained:
+                    self.out(explained)
             self.out(
                 f"Stopped: {self.state['stop_reason']} · {self.state['run_id']} · step {step_label}"
                 f" · loop {state_store.loop_count(self.state)} · {self.state['passes']} passes"
@@ -794,6 +799,35 @@ class Runner:
         except OSError:
             pass  # the terminal was closed; the outcome is recorded in .jochi/ and on the run branch
         return self.state
+
+    def explain_repeat(self, fid):
+        """F-25: say who reported the repeated findings, what they are, and whether the fix changed anything."""
+        found = state_store.repeated_findings(self.state, fid)
+        if found is None:
+            return None
+        owner, reporter, findings = found
+        names = ', '.join(dict.fromkeys(
+            item.get('check') or item['reason'].splitlines()[0][:60] for item in findings
+        ))
+        if reporter == owner:
+            text = f'Step {owner} failed with the same findings again: {names}'
+        else:
+            text = f'Step {reporter} sent the same findings to {owner} again: {names}'
+        history = self.state['steps'][owner]['attempt_history']
+        if history:
+            subject = f"jochi {self.state['run_id']} {owner} pass {history[-1]['pass']} "
+            commit = workspace.git(
+                self.root, 'log', '-1', '--format=%H', '--fixed-strings', f'--grep={subject}', check=False,
+            ).strip()
+            changed = commit and [
+                path for path in workspace.git(
+                    self.root, 'diff-tree', '-r', '--no-commit-id', '--name-only', '--root', commit,
+                ).splitlines()
+                if not path.startswith(f'{state_store.JOCHI_DIR.as_posix()}/')
+            ]
+            if commit and not changed:
+                text += f" ({owner}'s last pass changed no files)"
+        return text
 
     def dry_run(self, run_checks=False):
         """Validate everything `run()` would and return the resolved plan as text; changes nothing.
@@ -850,6 +884,15 @@ class Runner:
                 lines.append(f"  run: {step['run']}")
             else:
                 lines.append(f"  prompt: {step['prompt']}")
+                text = (self.root / step['prompt']).read_text(encoding='utf-8')
+                values = {**resolved['params'], **resolved['computed'], **step['vars']}
+                unknown = unknown_placeholders(text, values)
+                if unknown:
+                    # F-24: prompt files may hold literal braces, so this warns instead of refusing.
+                    lines.append(
+                        '  warning: the prompt file leaves ' + ', '.join(f'{{{name}}}' for name in unknown)
+                        + ' as written (not a parameter, computed parameter, or var of this step)'
+                    )
             lines.append('  writes: ' + ', '.join(step['writes']))
             lines.append(f"  check: {step['check'] or 'none'}")
         self.check_problems = 0
