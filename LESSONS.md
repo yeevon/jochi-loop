@@ -122,7 +122,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-19 · The undo in `--run-check` fails when `.git` is read-only
 
-**Status:** Fixed in F-19 fix
+**Status:** Fixed in 5938e83
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

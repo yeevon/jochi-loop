@@ -43,7 +43,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-16](F-16.md) | A check killed mid-run leaves its writes behind | Fixed (9e9b099) | [D-06](../../LESSONS.md#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) accepted | [STORY-060](stories/STORY-060.md), F-04 |
 | [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (2aef6da) | [D-07](../../LESSONS.md#d-07--checks-have-their-own-timeout) accepted (D-06 for the first part) | [STORY-061](stories/STORY-061.md), [STORY-060](stories/STORY-060.md), F-04 |
 | [F-18](F-18.md) | The runner leaves the repository on the run branch | Fixed (2a35f07) | [D-09](../../LESSONS.md#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) accepted | [STORY-063](stories/STORY-063.md), [STORY-060](stories/STORY-060.md) |
-| [F-19](F-19.md) | The undo in `--run-check` fails when `.git` is read-only | Fixed (F-19 fix) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04, F-15 |
+| [F-19](F-19.md) | The undo in `--run-check` fails when `.git` is read-only | Fixed (5938e83) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04, F-15 |
 
 ## Setup effort (from the trial)
 
