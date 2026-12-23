@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start or resume an external jochi-loop run:
-#   tools/jochi-loop [--workflow PATH] [--param KEY=VALUE ...] [--agent NAME] [--agents PATH] [--resume] [--dry-run] [--limit N] [--max-workers N] [--timeout SECONDS] [--check-timeout SECONDS]
+#   tools/jochi-loop [--workflow PATH] [--param KEY=VALUE ...] [--agent NAME] [--agents PATH] [--resume] [--dry-run [--run-checks]] [--limit N] [--max-workers N] [--timeout SECONDS] [--check-timeout SECONDS]
 # Run a step's check for an agent, undoing the files it writes (the prompt shows this form):
 #   tools/jochi-loop --run-check COMMAND [--check-timeout SECONDS]
 # Stop the run in this repository from another terminal (Ctrl-C in the run's own terminal does the same):

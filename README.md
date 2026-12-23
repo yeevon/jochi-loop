@@ -65,6 +65,7 @@ The repository stays on the run branch so you can inspect the result and `--resu
 | `--agents PATH` | Agents config file (see precedence below). |
 | `--resume` | Resume the unfinished run saved in `.jochi/state.json`. |
 | `--dry-run` | Validate everything and print the resolved plan; changes nothing. |
+| `--run-checks` | With `--dry-run`: also run every step's check once on the current tree, undo its file changes, and report each result. A check that crashes (`check-output`), times out, or names an owner a real run would halt on counts as a problem; any problem makes the dry run exit `1`. Command steps' `run` commands are not executed. |
 | `--limit N` | Maximum passes for each step (default 20, minimum 1). See [Pass limit](#pass-limit). |
 | `--max-workers N` | Run up to N ready steps at once, each in its own isolated working copy (default 1: one step at a time in the main tree). See [Concurrent steps](#concurrent-steps). |
 | `--timeout SECONDS` | Timeout for each agent session (default 3600). A timeout kills the session together with everything it started. |
@@ -108,6 +109,7 @@ A run refuses to start on a dirty working tree and refuses to start while an unf
 
 - `parameters`: names you must supply with `--param`. `{name}` placeholders are substituted in `protected`, `writes`, `check`, `run`, and prompt files. Unknown placeholders are rejected before any pass runs.
 - `protected`: path globs the agent may never touch. `.jochi/**` is always protected.
+- `write_groups` (optional): named lists of path globs that several steps may write, for example `{"stage": ["out/{topic}/trail.jsonl", "out/{topic}/*.md"]}`. A step lists `"@stage"` in its `writes` to include them. Every group must be used, and a group cannot include another.
 - `steps[].id`: unique step name. `prompt`: instructions file (relative to the repository root). `writes`: the only paths this step may change (plus a root `blocked.json` and `upstream.json`). `check`: a shell command run from the repository root after every pass.
 - `steps[].run` (instead of `prompt`): makes a [command step](#command-steps), which runs this shell command instead of an agent session. Its `check` is optional.
 - `steps[].after` (optional): step IDs that must pass first. Omitting it everywhere gives a linear workflow in declared order. Steps run in topological order, ties broken by declaration order; one at a time by default, or concurrently with `--max-workers`. Cycles and unknown IDs are rejected.

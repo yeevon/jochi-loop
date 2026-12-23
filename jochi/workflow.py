@@ -144,6 +144,26 @@ def load_workflow(root, spec='workflow.json'):
         substitute(glob, parameters, None, context=f'protected[{idx}]')
         protected.append(glob)
 
+    # F-06: write paths shared by several steps are named once and referenced as `@name` in `writes`.
+    raw_groups = data.get('write_groups', {})
+    if not isinstance(raw_groups, dict):
+        raise Stop("Workflow 'write_groups' must be an object mapping group names to lists of path globs")
+    write_groups = {}
+    for name, items in raw_groups.items():
+        if not _PARAM_NAME.match(name):
+            raise Stop(f'Invalid write group name in workflow: {name!r}')
+        if not isinstance(items, list) or not items:
+            raise Stop(f"Write group {name!r} must be a non-empty list of path globs")
+        globs = []
+        for g_idx, item in enumerate(items):
+            glob = _require_non_empty_str(item, f"Write group {name!r}[{g_idx}]")
+            if glob.startswith('@'):
+                raise Stop(f'Write group {name!r} cannot include another group ({glob})')
+            substitute(glob, parameters, None, context=f"write group {name!r}[{g_idx}]")
+            globs.append(glob)
+        write_groups[name] = globs
+    used_groups = set()
+
     raw_steps = data.get('steps')
     if not isinstance(raw_steps, list) or not raw_steps:
         raise Stop("Workflow 'steps' must be a non-empty list of step objects")
@@ -182,8 +202,17 @@ def load_workflow(root, spec='workflow.json'):
         writes = []
         for w_idx, item in enumerate(raw_writes):
             glob = _require_non_empty_str(item, f"Step {step_id!r} 'writes[{w_idx}]'")
+            if glob.startswith('@'):
+                group = glob[1:]
+                if group not in write_groups:
+                    known = ', '.join(write_groups) or 'none'
+                    raise Stop(f"Step {step_id!r} 'writes[{w_idx}]' names unknown write group {glob!r} (defined: {known})")
+                used_groups.add(group)
+                writes.extend(g for g in write_groups[group] if g not in writes)
+                continue
             substitute(glob, parameters, None, context=f"step {step_id!r} 'writes[{w_idx}]'")
-            writes.append(glob)
+            if glob not in writes:
+                writes.append(glob)
 
         check = None  # optional for a command step, whose own exit code and findings already judge it
         if prompt is not None or 'check' in raw_step:
@@ -208,6 +237,11 @@ def load_workflow(root, spec='workflow.json'):
         step = dict(raw_step)
         step.update(id=step_id, prompt=prompt, run=run, writes=writes, check=check, after=after)
         steps.append(step)
+
+    unused = [name for name in write_groups if name not in used_groups]
+    if unused:
+        # Most likely a typo or a forgotten reference, which would leave a step unable to write its files.
+        raise Stop(f"Write group(s) not used by any step: {', '.join(unused)}")
 
     graph = _build_dependency_graph(steps)
     return {

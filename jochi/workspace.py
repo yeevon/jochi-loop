@@ -4,6 +4,7 @@ Every function takes the `workdir` it acts on, so the single-tree runner and any
 per-step working copy share one implementation. Functions return notices and findings
 instead of printing, which keeps them testable without a runner.
 """
+import contextlib
 from pathlib import Path
 import os
 import re
@@ -170,6 +171,26 @@ def _restore_snapshot(root, path, saved):
         os.chmod(target, saved[2])
 
 
+class UndoFailed(Stop):
+    """Putting the working tree back after a command failed; its changes are still there."""
+
+
+@contextlib.contextmanager
+def undoing_writes(workdir):
+    """Yield the repository root; afterwards undo every file change made meanwhile (see run_without_trace)."""
+    root = Path(git(workdir, 'rev-parse', '--show-toplevel').strip())
+    before = {path: _snapshot(root / path) for path in changed_paths(root)}
+    try:
+        yield root
+    finally:
+        try:
+            revert_paths(root, [path for path in changed_paths(root) if path not in before])
+            for path, saved in before.items():
+                _restore_snapshot(root, path, saved)
+        except (Stop, OSError) as exc:
+            raise UndoFailed(str(exc)) from exc
+
+
 def run_without_trace(workdir, command, *, timeout, groups=None):
     """Run shell `command` at the repository root, undo every file change it made, and return its exit code.
 
@@ -182,8 +203,6 @@ def run_without_trace(workdir, command, *, timeout, groups=None):
     subprocess.TimeoutExpired is raised, after the restore). When `groups` names a folder, the group
     is recorded there while it runs, so the runner can kill it if the agent session ends first.
     """
-    root = Path(git(workdir, 'rev-parse', '--show-toplevel').strip())
-    before = {path: _snapshot(root / path) for path in changed_paths(root)}
     recorded = []
 
     def record(group_id):
@@ -194,24 +213,22 @@ def run_without_trace(workdir, command, *, timeout, groups=None):
 
     exit_code = None
     try:
-        exit_code = processes.run_group(
-            command, shell=True, cwd=root, timeout=timeout, should_stop=lambda: False,
-            capture=False, on_start=record,
-        ).returncode
+        with undoing_writes(workdir) as root:
+            try:
+                exit_code = processes.run_group(
+                    command, shell=True, cwd=root, timeout=timeout, should_stop=lambda: False,
+                    capture=False, on_start=record,
+                ).returncode
+            finally:
+                for entry in recorded:
+                    entry.unlink(missing_ok=True)
         return exit_code
-    finally:
-        for entry in recorded:
-            entry.unlink(missing_ok=True)
-        try:
-            revert_paths(root, [path for path in changed_paths(root) if path not in before])
-            for path, saved in before.items():
-                _restore_snapshot(root, path, saved)
-        except (Stop, OSError) as exc:
-            # F-19: say the undo failed, so the agent does not take it for the check's own result.
-            ran = f'exited {exit_code}' if exit_code is not None else 'did not finish'
-            raise Stop(
-                f'The check {ran}, but undoing its file changes failed, so they are still in the working tree: {exc}'
-            ) from exc
+    except UndoFailed as exc:
+        # F-19: say the undo failed, so the agent does not take it for the check's own result.
+        ran = f'exited {exit_code}' if exit_code is not None else 'did not finish'
+        raise Stop(
+            f'The check {ran}, but undoing its file changes failed, so they are still in the working tree: {exc}'
+        ) from exc
 
 
 def stop_request_path(workdir):

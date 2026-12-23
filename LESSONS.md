@@ -120,6 +120,17 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 | Refuse to run on a dirty tree | Rejected | The runner already does. The bug happens mid-pass, when the tree is dirty by design. |
 | Ask target repos to avoid unusual file names, or set `core.quotepath=false` | Rejected | A rule for authors (L-04), and `core.quotepath=false` still quotes names with quotes, backslashes or control characters. |
 
+### F-05, F-06 · Checks untested before a run; shared write paths repeated
+
+**Status:** Fixed in F-05/F-06 fix
+
+| Issue | Option | Verdict | Reason |
+| --- | --- | --- | --- |
+| F-05 | `--dry-run --run-checks`: run each check once with its writes undone, report crashes, timeouts and bad owners | Chosen | Reuses `--run-check`'s undo and the runner's own owner rule, so the dry run finds what a real run would halt on, before any agent quota is spent. |
+| F-05 | Run checks in every dry run | Rejected | Checks can be slow or write files; a plain dry run stays instant and side-effect free. |
+| F-06 | Named `write_groups` referenced as `@name` | Chosen | The real workflow shares paths between some steps only; groups remove the repetition without widening any step's writes. |
+| F-06 | A `common_writes` added to every step | Rejected | Would have let the trial's review steps write stage files. |
+
 ### F-20, F-21, F-22 · Small gaps from the command-step tests and an agent switch
 
 **Status:** Fixed in 41a2437

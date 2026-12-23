@@ -29,8 +29,8 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-02](F-02.md) | No derived or per-step parameters | Open | | |
 | [F-03](F-03.md) | Review steps need a prompt file each | Open | | F-02 |
 | [F-04](F-04.md) | Checks run inside the agent session, so their writes fail the pass | Fixed (c66aba7) | [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) accepted (D-02 superseded) | [STORY-058](stories/STORY-058.md), [WATCH-011](../backlog/WATCH-011.md), F-08 |
-| [F-05](F-05.md) | The dry run does not run check commands | Confirmed | | [WATCH-002](../backlog/WATCH-002.md) |
-| [F-06](F-06.md) | Shared write paths are repeated in every step | Open | | |
+| [F-05](F-05.md) | The dry run does not run check commands | Fixed (F-05/F-06 fix) | | [WATCH-002](../backlog/WATCH-002.md) |
+| [F-06](F-06.md) | Shared write paths are repeated in every step | Fixed (F-05/F-06 fix) | | |
 | [F-07](F-07.md) | No run-start hook for preparing the working tree | Fixed (c2af204) | [D-12](../../LESSONS.md#d-12--command-steps-run-a-command-instead-of-an-agent) accepted | [STORY-066](stories/STORY-066.md), F-08 |
 | [F-08](F-08.md) | No step type that runs a command without an agent | Fixed (c2af204) | [D-12](../../LESSONS.md#d-12--command-steps-run-a-command-instead-of-an-agent) accepted | [STORY-066](stories/STORY-066.md), F-04, F-07 |
 | [F-09](F-09.md) | Repeat detection only compares consecutive failures | Fixed (c7e7806) | [D-10](../../LESSONS.md#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat) accepted | [STORY-064](stories/STORY-064.md), F-10, [WATCH-004](../backlog/WATCH-004.md) |

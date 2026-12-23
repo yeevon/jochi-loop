@@ -303,6 +303,20 @@ class ReadOnlyGitTests(unittest.TestCase):
             self.assertEqual((root / 'notes.txt').read_text(encoding='utf-8'), NOTES)
             self.assertEqual(workspace.changed_paths(root), [])
 
+    def test_a_tracked_file_replaced_by_a_folder_and_edge_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(tmp, {'f.txt': 'head\n'})
+            (root / 'f.txt').unlink()
+            (root / 'f.txt').mkdir()
+            (root / 'f.txt/inner.txt').write_text('x', encoding='utf-8')
+            workspace.revert_paths(root, ['f.txt'])
+            self.assertEqual((root / 'f.txt').read_text(encoding='utf-8'), 'head\n')
+            # A submodule entry has no file content to write; it is left to git.
+            workspace._write_from_head(root, 'sub', '160000', '0' * 40)
+            self.assertFalse((root / 'sub').exists())
+            with self.assertRaisesRegex(workspace.Stop, '^git failed: cat-file missing.txt'):
+                workspace._head_content(root, 'missing.txt', '0' * 40)
+
     def test_a_failed_undo_is_reported_apart_from_the_checks_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = init_repo(tmp, {'sub/f.txt': 'head\n'})

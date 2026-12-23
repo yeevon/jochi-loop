@@ -76,6 +76,7 @@ class Runner:
         self.timeout = timeout
         self.check_timeout = check_timeout
         self.out = out
+        self.check_problems = 0  # set by dry_run(run_checks=True)
         self.workflow_ref = None
         self.workflow = None
         self.agents_config = None
@@ -758,8 +759,12 @@ class Runner:
             pass  # the terminal was closed; the outcome is recorded in .jochi/ and on the run branch
         return self.state
 
-    def dry_run(self):
-        """Validate everything `run()` would and return the resolved plan as text; changes nothing."""
+    def dry_run(self, run_checks=False):
+        """Validate everything `run()` would and return the resolved plan as text; changes nothing.
+
+        With `run_checks`, also run every step's check once on the current tree, undoing its file
+        changes, and report crashes and invalid owners (F-05); `self.check_problems` counts them.
+        """
         previous = state_store.load_state(self.root)
         if self.resume:
             wf_ref, resolved, agents_cfg, agent_name, agent_entry = self._validate_resumable(previous)
@@ -807,7 +812,41 @@ class Runner:
                 lines.append(f"  prompt: {step['prompt']}")
             lines.append('  writes: ' + ', '.join(step['writes']))
             lines.append(f"  check: {step['check'] or 'none'}")
+        self.check_problems = 0
+        if run_checks:
+            lines.append('Checks (each run once on the current tree; their file changes are undone):')
+            lines.extend(f'  {sid}: {self.try_check(sid)}' for sid in resolved['order'])
+            lines.append(f'Check problems: {self.check_problems}')
         return '\n'.join(lines)
+
+    def try_check(self, step_id):
+        """Run one step's check for the dry run and describe the result; count contract problems."""
+        step = self.workflow['steps_by_id'][step_id]
+        if step['check'] is None:
+            return 'no check (command step; its run command is not executed)'
+        ancestors = self.workflow['ancestors'][step_id]
+        with workspace.undoing_writes(self.root):
+            exit_code, findings = checks.run_check(
+                self.root, step, timeout=self.check_timeout, step_ids=self.workflow['steps_by_id'],
+                ancestors=ancestors,
+            )
+        if not exit_code:
+            return 'exit 0'
+        problems = [f for f in findings if f.get('check') in ('check-output', 'timeout')]
+        if problems:
+            self.check_problems += 1
+            return f"problem · {problems[0]['check']}: {problems[0]['reason']}"
+        bad, allowed = checks.invalid_owners(step_id, ancestors, findings)
+        if bad:
+            self.check_problems += 1
+            return (
+                f"problem · invalid owner(s) {', '.join(map(repr, bad))} (allowed step ids: {', '.join(allowed)}); "
+                'a real run would halt with check contract'
+            )
+        owners = list(dict.fromkeys(
+            f"{f['owner']} ({f['label']})" if f.get('label') else f['owner'] for f in findings
+        ))
+        return f"exit {exit_code} · {len(findings)} finding(s) · owners: {', '.join(owners)}"
 
 
 def uses_agent(resolved):
@@ -836,6 +875,8 @@ def main(argv=None):
                         help='Path to agents.json (default: <repo>/agents.json or bundled jochi/agents.json)')
     parser.add_argument('--resume', action='store_true', help='Resume an incomplete run')
     parser.add_argument('--dry-run', action='store_true', help='Validate and preview resolved workflow')
+    parser.add_argument('--run-checks', action='store_true',
+                        help='With --dry-run: run every check once, undo its writes, and report problems')
     parser.add_argument('--limit', type=int, help=f'Maximum passes (default: {DEFAULT_LIMIT})')
     parser.add_argument('--max-workers', type=int, default=1,
                         help='Maximum steps run concurrently in isolated working copies (default: 1)')
@@ -888,9 +929,11 @@ def main(argv=None):
             check_timeout=args.check_timeout or DEFAULT_CHECK_TIMEOUT,
             max_workers=args.max_workers,
         )
+        if args.run_checks and not args.dry_run:
+            raise Stop('--run-checks is used with --dry-run')
         if args.dry_run:
-            print(runner.dry_run())
-            return 0
+            print(runner.dry_run(run_checks=args.run_checks))
+            return 1 if runner.check_problems else 0
         state = runner.run()
     except Stop as exc:
         print('jochi-loop stopped: ' + str(exc), file=sys.stderr)
