@@ -172,7 +172,7 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 
 ### F-09 · Repeat detection only compares consecutive failures
 
-**Status:** Fixed in [STORY-064](features/live-test-observations/stories/STORY-064.md)
+**Status:** Fixed in c7e7806 ([STORY-064](features/live-test-observations/stories/STORY-064.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

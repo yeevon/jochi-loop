@@ -1,6 +1,6 @@
 # STORY-064 · A failure that returns 3 times since the step last passed is a repeat
 
-**Implemented** · Origin: [F-09](../F-09.md) · Decision: [D-10](../../../LESSONS.md#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat)
+**Implemented** (c7e7806) · Origin: [F-09](../F-09.md) · Decision: [D-10](../../../LESSONS.md#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat)
 
 A review that cycles through the same few failures stops as `repeated` instead of running to the limit.
 
