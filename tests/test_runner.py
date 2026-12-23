@@ -471,7 +471,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                     set(snap.keys()),
                     {
                         'run_id', 'workflow', 'params', 'agent', 'branch', 'step_id',
-                        'steps', 'passes', 'stop_reason', 'finished',
+                        'steps', 'passes', 'stop_reason', 'finished', 'start_ref',
                     },
                 )
                 self.assertEqual(
@@ -640,7 +640,10 @@ class StateHistoryAndResumeTests(unittest.TestCase):
             self.assertEqual(resumed['passes'], 3)
             self.assertEqual(resumed['agent'], 'stdin_stdout')
 
-            # Starting WITHOUT --resume after a finished run creates run-002.
+            # Starting WITHOUT --resume after a finished run creates run-002, from the start branch (F-18).
+            with self.assertRaisesRegex(jochi.Stop, 'On run branch jochi/run-001'):
+                h.run(agent='arg_stdout', limit=5)
+            h.git('switch', '-q', *resumed['start_ref'])
             fresh = h.run(agent='arg_stdout', limit=5)
             self.assertEqual(fresh['run_id'], 'run-002')
             self.assertEqual(fresh['stop_reason'], 'complete')
@@ -700,9 +703,10 @@ class DryRunAndCliTests(unittest.TestCase):
             self.assertEqual(part1.returncode, 1)
             self.assertEqual(h.state()['stop_reason'], 'limit')
             # F-10: --limit is per step; step1 failed its one allowed pass.
-            self.assertEqual(part1.stdout.splitlines()[-2:], [
+            self.assertEqual(part1.stdout.splitlines()[-3:], [
                 'Step step1 reached the limit of 1 passes',
                 'Stopped: limit · run-001 · step step1 · loop 1 · 1 passes',
+                f"On branch jochi/run-001. To return: git switch {h.state()['start_ref'][0]}",
             ])
 
             part2 = h.cli('--resume', '--agent', 'stdin_stdout', '--limit', '3')
@@ -732,7 +736,7 @@ class PassLimitPerStepTests(unittest.TestCase):
             state = h.run(limit=3, out=out.append)
             self.assertEqual((state['stop_reason'], state['passes'], state['step_id']), ('limit', 6, 'step1'))
             self.assertEqual([len(state['steps'][sid]['attempt_history']) for sid in ('step1', 'step2')], [3, 3])
-            self.assertEqual(out[-2:], [
+            self.assertEqual(out[-3:-1], [
                 'Step step1 reached the limit of 3 passes',
                 f"Stopped: limit · {state['run_id']} · step step1 · loop 3 · 6 passes",
             ])
@@ -752,6 +756,80 @@ class PassLimitPerStepTests(unittest.TestCase):
         self.assertEqual(state_store.loop_count(state), 2)
         self.assertEqual(state_store.loop_count({'steps': {}}), 0)
         self.assertEqual(state_store.step_passes(state, 'c'), 2)
+
+
+
+class ReturnToStartBranchTests(unittest.TestCase):
+    # F-18: a run records where it started, says how to get back, and no new run starts on a run branch.
+    ACTIONS = [{'write': {'out/alpha/one.json': {'ok': True}}}, {'write': {'out/alpha/two.json': {'ok': True}}}]
+
+    def test_the_final_line_says_how_to_return_and_a_new_run_from_the_run_branch_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=self.ACTIONS)
+            h.git('switch', '-q', '-c', 'feature/start')
+            out = []
+            state = h.run(limit=5, out=out.append)
+            self.assertEqual((state['stop_reason'], state['start_ref']), ('complete', ['feature/start']))
+            self.assertEqual(out[-1], 'On branch jochi/run-001. To return: git switch feature/start')
+            self.assertEqual(h.git('branch', '--show-current').strip(), 'jochi/run-001')
+
+            h.script(self.ACTIONS * 2)  # the stub picks actions by call number
+            with self.assertRaises(jochi.Stop) as caught:
+                h.run(limit=5)
+            self.assertEqual(str(caught.exception), (
+                'On run branch jochi/run-001. Switch back to the branch you started from '
+                '(git switch feature/start) before starting a new run.'
+            ))
+            self.assertEqual(h.git('branch', '--show-current').strip(), 'jochi/run-001')
+            self.assertEqual(h.git('branch', '--list', 'jochi/run-002').strip(), '')
+            self.assertEqual(h.calls()[2:], [])
+
+            h.git('switch', '-q', 'feature/start')
+            again = h.run(limit=5)
+            self.assertEqual((again['run_id'], again['stop_reason']), ('run-002', 'complete'))
+
+    def test_a_detached_start_is_returned_to_by_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=self.ACTIONS)
+            h.git('switch', '-q', '--detach', 'HEAD')
+            out = []
+            state = h.run(limit=5, out=out.append)
+            self.assertEqual(state['start_ref'], ['--detach', h.base_sha])
+            self.assertEqual(out[-1], f'On branch jochi/run-001. To return: git switch --detach {h.base_sha}')
+
+    def test_a_resume_keeps_the_original_start_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=self.ACTIONS)
+            start = h.git('branch', '--show-current').strip()
+            h.run(limit=10, pause_after=1)
+            h.git('switch', '-q', '-c', 'scratch')
+            out = []
+            resumed = h.run(resume=True, limit=5, out=out.append)
+            self.assertEqual(resumed['start_ref'], [start])
+            self.assertEqual(out[-1], f'On branch jochi/run-001. To return: git switch {start}')
+
+    def test_a_run_saved_without_a_start_branch_resumes(self):
+        # Runs saved before F-18 have no start_ref: one resumed from another branch learns it from there;
+        # one resumed on the run branch prints no return hint rather than a wrong one.
+        for resume_from in ('scratch', 'jochi/run-001'):
+            with self.subTest(resume_from=resume_from), tempfile.TemporaryDirectory() as tmp:
+                h = RepoHarness(tmp, actions=self.ACTIONS)
+                h.run(limit=10, pause_after=1)
+                saved = h.state()
+                del saved['start_ref']
+                (h.root / '.jochi/state.json').write_text(json.dumps(saved, indent=2), encoding='utf-8')
+                h.git('commit', '-qam', 'state saved before start_ref')
+                if resume_from == 'scratch':
+                    h.git('switch', '-q', '-c', 'scratch')
+                out = []
+                resumed = h.run(resume=True, limit=5, out=out.append, manual_subjects=('state saved before start_ref',))
+                self.assertEqual(resumed['stop_reason'], 'complete')
+                if resume_from == 'scratch':
+                    self.assertEqual(resumed['start_ref'], ['scratch'])
+                    self.assertEqual(out[-1], 'On branch jochi/run-001. To return: git switch scratch')
+                else:
+                    self.assertNotIn('start_ref', resumed)
+                    self.assertTrue(out[-1].startswith('Stopped: complete'))
 
 
 if __name__ == '__main__':

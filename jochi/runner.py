@@ -48,6 +48,7 @@ COMMON_WRITES = ('blocked.json',)
 HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-modified')
 DEFAULT_LIMIT = 20
 DEFAULT_CHECK_TIMEOUT = 600
+RUN_BRANCH_PREFIX = 'jochi/'
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 CLI = Path(__file__).resolve().parents[1] / 'tools' / 'jochi-loop'
 
@@ -598,6 +599,9 @@ class Runner:
             self.agent_name = agent_name
             self.agent_entry = agent_entry
             self.state = state_store.prepare_resume_state(previous, resolved, agent_name)
+            if 'start_ref' not in self.state and not start_branch.startswith(RUN_BRANCH_PREFIX):
+                # A run saved before the start branch was recorded: the branch resumed from is the best guess.
+                self.state['start_ref'] = self.start_ref
             self.state['step_id'] = self.next_ready_step()
             return
 
@@ -605,18 +609,27 @@ class Runner:
             raise Stop(
                 f"Unfinished run {previous['run_id']} at step {previous['step_id']}. Use --resume."
             )
+        if start_branch.startswith(RUN_BRANCH_PREFIX):
+            # F-18: a run started here would inherit the earlier run's generated files and commits.
+            back = (previous or {}).get('start_ref')
+            hint = f' (git switch {shlex.join(back)})' if back else ''
+            raise Stop(
+                f'On run branch {start_branch}. Switch back to the branch you started from{hint} '
+                'before starting a new run.'
+            )
 
         self.workflow_ref, self.workflow = self._prepare_config(None)
         self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(None)
         self._check_concurrency(self.workflow)
         self._require_tracked_agent_executable(self.agent_name, self.agent_entry)
         run_id = workspace.next_run_id(self.root, RUNS)
-        branch = f'jochi/{run_id}'
+        branch = f'{RUN_BRANCH_PREFIX}{run_id}'
         workspace.git(self.root, 'switch', '-q', '-c', branch)
         self.state = state_store.new_run_state(
             run_id, self.workflow_ref, self.workflow['params'], self.agent_name, branch,
             self.workflow['order'],
         )
+        self.state['start_ref'] = self.start_ref
         self.state['step_id'] = self.next_ready_step()
 
     def run(self):
@@ -642,6 +655,10 @@ class Runner:
                 f"Stopped: {self.state['stop_reason']} · {self.state['run_id']} · step {step_label}"
                 f" · loop {state_store.loop_count(self.state)} · {self.state['passes']} passes"
             )
+            current = workspace.git(self.root, 'symbolic-ref', '--short', '-q', 'HEAD', check=False).strip()
+            back = self.state.get('start_ref')
+            if current == self.state['branch'] and back:
+                self.out(f'On branch {current}. To return: git switch {shlex.join(back)}')
         except OSError:
             pass  # the terminal was closed; the outcome is recorded in .jochi/ and on the run branch
         return self.state
@@ -657,7 +674,7 @@ class Runner:
             wf_ref, resolved = self._prepare_config(None)
             agents_cfg, agent_name, agent_entry = self._prepare_agent(None)
             run_id = workspace.next_run_id(self.root, RUNS)
-            branch = f'jochi/{run_id}'
+            branch = f'{RUN_BRANCH_PREFIX}{run_id}'
 
         self.workflow_ref = wf_ref
         self.workflow = resolved

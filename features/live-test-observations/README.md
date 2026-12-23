@@ -42,6 +42,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-15](F-15.md) | Restoring after a check deletes tracked files with non-ASCII names | Fixed (a10da59) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04 |
 | [F-16](F-16.md) | A check killed mid-run leaves its writes behind | Fixed (9e9b099) | [D-06](../../LESSONS.md#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) accepted | [STORY-060](stories/STORY-060.md), F-04 |
 | [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (2aef6da) | [D-07](../../LESSONS.md#d-07--checks-have-their-own-timeout) accepted (D-06 for the first part) | [STORY-061](stories/STORY-061.md), [STORY-060](stories/STORY-060.md), F-04 |
+| [F-18](F-18.md) | The runner leaves the repository on the run branch | Fixed (STORY-063) | [D-09](../../LESSONS.md#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) accepted | [STORY-063](stories/STORY-063.md), [STORY-060](stories/STORY-060.md) |
 
 ## Setup effort (from the trial)
 
@@ -73,5 +74,10 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
 - **Real Codex run (throwaway clone, revision r20, two-pass limit):** stage 0 passed on pass 1 and stage 1 on pass 2, the first time any jochi run got through stage 1 on its first attempt (214 observations, 17 readings). No `paths` findings. The run stopped at the limit before review-1, so stage reviews are still untested after the F-01 and F-04 fixes.
 
 **F-12 to F-17 fix tests (on main):** the owner-name rule, the step variables in the agent session, restoring non-ASCII names, and stopping with `--stop`, Ctrl-C or a closed terminal all behaved as designed (details in each issue file). The retest found one gap: `--run-check` ignored any timeout ([F-17](F-17.md)).
+
+**F-10 and F-17 gap fix tests (on main):** the per-step limit and `--check-timeout` behaved as designed (details in [F-10](F-10.md) and [F-17](F-17.md)).
+
+- **run-004 (real Codex, revision r17, stages 0 to 4, `--limit 6`, 19 minutes, 13 passes):** stage 0 passed on pass 1 with no `paths` findings and no workarounds, and stage 1 passed on its first attempt in 5 minutes. `review-1` then failed on all 6 attempts while `stage-1` passed every rerun, so the run stopped as `limit` at loop 6 and never reached stages 2 to 4. The reviews were real and line-cited, and their findings changed every round (5, 4, 4, 1, 2, 3), so the loop does not converge on its own: a property of the target's review prompt, not of jochi-loop. The fixes for F-04 and F-12 to F-17 caused no trouble, and the run is resumable on `jochi/run-004`. Afterwards the repository was left on the run branch ([F-18](F-18.md)).
+- **run-005 (real Codex, revision r18, loosened review prompt, `--limit 6`, 6 minutes, 2 passes):** stage 0 passed on pass 1. Stage 1 wrote 262 observations and 16 readings, then stopped as `blocked` on pass 2 with a valid `blocked.json`, because the r18 plan's IDs were bare labels that the producer could not assign. That is variance in the target's stage 0 output, not a jochi-loop fault; the blocker stopped the run with its evidence and no uncommitted files. The loosened review prompt is still untested. An earlier start from the wrong branch (F-18) was stopped before any pass and restarted.
 
 Comparison with Ralph on day 1: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run has passed a stage review yet. Pass counts are not comparable because jochi counts each review as a pass (F-10).

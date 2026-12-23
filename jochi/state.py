@@ -146,6 +146,9 @@ def validate_steps_state(previous, resolved):
         val = previous.get(key)
         if not isinstance(val, str) or not val.strip():
             raise Stop(f'Invalid state file {STATE}: {key!r} must be a non-empty string')
+    start_ref = previous.get('start_ref', ['-'])  # absent in runs saved before it was recorded
+    if not isinstance(start_ref, list) or not start_ref or not all(isinstance(a, str) and a for a in start_ref):
+        raise Stop(f"Invalid state file {STATE}: 'start_ref' must be a non-empty list of strings")
 
     steps_state = previous.get('steps')
     if not isinstance(steps_state, dict):

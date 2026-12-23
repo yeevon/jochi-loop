@@ -586,6 +586,9 @@ class ResumeGuardTests(unittest.TestCase):
                  f'Inconsistent DAG state in {STATE_PATH}: all steps are passed on an unfinished run'),
                 ('missing workflow', drop_top('workflow'), 'Invalid state file: missing workflow or params'),
                 ('missing params', drop_top('params'), 'Invalid state file: missing workflow or params'),
+                ('start_ref not a list', set_top(start_ref='main'), invalid("'start_ref' must be a non-empty list of strings")),
+                ('start_ref empty', set_top(start_ref=[]), invalid("'start_ref' must be a non-empty list of strings")),
+                ('start_ref blank arg', set_top(start_ref=['']), invalid("'start_ref' must be a non-empty list of strings")),
             ]
             for label, mutate, message in cases:
                 with self.subTest(label):

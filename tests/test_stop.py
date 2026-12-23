@@ -52,7 +52,7 @@ class StopRequestTests(StopCase):
             state = h.run(limit=5, out=out.append)
             self.assert_stopped_quickly(started)
             self.assertEqual((state['stop_reason'], state['finished'], state['passes']), ('stopped', True, 1))
-            self.assertEqual(out[-1], f"Stopped: stopped · {state['run_id']} · step step2 · loop 1 · 1 passes")
+            self.assertEqual(out[-2], f"Stopped: stopped · {state['run_id']} · step step2 · loop 1 · 1 passes")
             saved = h.state()
             self.assertEqual((saved['passes'], saved['stop_reason'], saved['finished']), (1, None, False))
             self.assertEqual(h.git('branch', '--show-current').strip(), state['branch'])
@@ -78,6 +78,14 @@ class StopRequestTests(StopCase):
             self.assertEqual(h.git('rev-parse', 'HEAD').strip(), h.base_sha)
             self.assertFalse((h.root / '.jochi').exists())
             self.assert_clean(h)
+
+    def test_no_return_hint_when_the_stopped_run_is_already_back_on_its_start_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=[{'run': [STOP], 'sleep': HANG}])
+            out = []
+            state = self.run_direct(h, limit=5, out=out.append)
+            self.assertEqual((state['stop_reason'], state['passes']), ('stopped', 0))
+            self.assertTrue(out[-1].startswith('Stopped: stopped'), out)
 
     def test_a_detached_start_is_restored_when_the_first_pass_is_stopped(self):
         with tempfile.TemporaryDirectory() as tmp:

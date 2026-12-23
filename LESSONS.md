@@ -160,6 +160,16 @@ Retest (2026-12-22): the runner's check and agent sessions are bounded and kille
 
 Trade-off accepted by the owner: a loop that never settles can cost up to about N × steps sessions instead of N, which makes F-09 more important.
 
+### F-18 · The runner leaves the repository on the run branch
+
+**Status:** Fixed in [STORY-063](features/live-test-observations/stories/STORY-063.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Stay on the run branch, print how to return, and refuse a new run on a `jochi/` branch (D-09) | Chosen | Keeps `--resume` and inspection working and closes both ways the trial went wrong. |
+| Switch back to the start branch when a run ends | Rejected | The run's state is committed only on the run branch, so `--resume` would find no run, and the result could not be inspected in place. |
+| Only print the branch to return to | Rejected alone | Helps, but a new run started on the run branch would still build on it silently. |
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -174,6 +184,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-06](#d-06--jochi-owns-stopping-ctrl-c-a-closed-terminal-or---stop) · jochi owns stopping: Ctrl-C, a closed terminal, or `--stop` | F-16, F-17 | Accepted |
 | [D-07](#d-07--checks-have-their-own-timeout) · Checks have their own timeout | F-17 | Accepted |
 | [D-08](#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count) · The pass limit is per step; the loop is the highest step count | F-10 | Accepted |
+| [D-09](#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) · A run ends on its branch and says how to get back | F-18 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -301,4 +312,18 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 - Total sessions are bounded by about N × steps rather than N; reports show both the loop and the total.
 - Concurrent batches are bounded only by `--max-workers`.
 - Saved states need no migration: per-step counts come from each step's `attempt_history`.
+
+### D-09 · A run ends on its branch and says how to get back
+
+**Status:** Accepted · **Issues:** [F-18](features/live-test-observations/F-18.md)
+
+**Context:** After run-004 ended, two commits landed on `jochi/run-004` and run-005 started from it, inheriting its files. The run branch is where state lives, so leaving it automatically would break `--resume`.
+
+**Decision:**
+- A run records where it started (`start_ref`) and, when it ends on its branch, prints the command to switch back.
+- The `jochi/` branch namespace belongs to the runner: a new run refuses to start on one. `--resume` is unaffected.
+
+**Consequences:**
+- A branch made from a run branch under another name is not caught; the hint covers that case.
+- Runs saved before D-09 have no `start_ref`; they still resume, and print no hint when the start is unknown.
 
