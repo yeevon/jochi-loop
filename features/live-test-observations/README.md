@@ -75,6 +75,8 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
 
 **F-12 to F-17 fix tests (on main):** the owner-name rule, the step variables in the agent session, restoring non-ASCII names, and stopping with `--stop`, Ctrl-C or a closed terminal all behaved as designed (details in each issue file). The retest found one gap: `--run-check` ignored any timeout ([F-17](F-17.md)).
 
+**F-18 fix tests (on main):** the return hint and the refusal behaved as designed; one gap, `--resume` from another branch found no run without naming the run branch, fixed as a follow-up (details in [F-18](F-18.md)).
+
 **F-10 and F-17 gap fix tests (on main):** the per-step limit and `--check-timeout` behaved as designed (details in [F-10](F-10.md) and [F-17](F-17.md)).
 
 - **run-004 (real Codex, revision r17, stages 0 to 4, `--limit 6`, 19 minutes, 13 passes):** stage 0 passed on pass 1 with no `paths` findings and no workarounds, and stage 1 passed on its first attempt in 5 minutes. `review-1` then failed on all 6 attempts while `stage-1` passed every rerun, so the run stopped as `limit` at loop 6 and never reached stages 2 to 4. The reviews were real and line-cited, and their findings changed every round (5, 4, 4, 1, 2, 3), so the loop does not converge on its own: a property of the target's review prompt, not of jochi-loop. The fixes for F-04 and F-12 to F-17 caused no trouble, and the run is resumable on `jochi/run-004`. Afterwards the repository was left on the run branch ([F-18](F-18.md)).

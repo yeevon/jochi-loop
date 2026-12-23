@@ -35,6 +35,7 @@ from jochi.workflow import (
     Stop,
     concurrent_groups,
     load_workflow,
+    loads_json,
     matches_any,
     normalize_workflow_ref,
     parse_params,
@@ -557,7 +558,7 @@ class Runner:
 
     def _validate_resumable(self, previous):
         if not previous:
-            raise Stop('No unfinished run to resume')
+            raise Stop(self._no_run_to_resume())
         if not isinstance(previous, dict):
             raise Stop(f'Invalid state file {STATE}: root must be a JSON object')
         if previous.get('stop_reason') == 'complete':
@@ -567,6 +568,31 @@ class Runner:
         state_store.refuse_blocked_resume(self.root, previous)
         agents_cfg, agent_name, agent_entry = self._prepare_agent(previous)
         return wf_ref, resolved, agents_cfg, agent_name, agent_entry
+
+    def _no_run_to_resume(self):
+        """F-18: run state is committed only on its run branch, so name the run branches to resume from."""
+        refs = workspace.git(
+            self.root, 'for-each-ref', '--format=%(refname:short)', f'refs/heads/{RUN_BRANCH_PREFIX}',
+        ).split()
+        resumable = []
+        for ref in refs:
+            text = workspace.git(self.root, 'show', f'{ref}:{STATE.as_posix()}', check=False)
+            if not text:
+                continue
+            try:
+                saved = loads_json(text)
+            except ValueError:
+                # A broken state is still a run the user may want to look at; --resume there reports the error.
+                saved = None
+            if not isinstance(saved, dict) or saved.get('stop_reason') != 'complete':
+                resumable.append(ref)
+        if not resumable:
+            return 'No unfinished run to resume'
+        return (
+            f"No unfinished run to resume on this branch. Run state is kept on the run branch: "
+            f"{', '.join(resumable)}. Switch to {'it' if len(resumable) == 1 else 'one'} "
+            f"(git switch {resumable[-1]}) and resume there."
+        )
 
     def start(self):
         """Prepare a fresh run on a new branch, or load and validate a resumed one."""

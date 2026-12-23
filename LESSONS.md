@@ -333,7 +333,8 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 
 **Decision:**
 - A run records where it started (`start_ref`) and, when it ends on its branch, prints the command to switch back.
-- The `jochi/` branch namespace belongs to the runner: a new run refuses to start on one. `--resume` is unaffected.
+- The `jochi/` branch namespace belongs to the runner: a new run refuses to start on one.
+- `--resume` runs where the state is (the run branch); from any other branch it names the run branches that can be resumed.
 
 **Consequences:**
 - A branch made from a run branch under another name is not caught; the hint covers that case.

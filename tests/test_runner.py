@@ -874,6 +874,40 @@ class ReturnToStartBranchTests(unittest.TestCase):
             self.assertEqual(resumed['start_ref'], [start])
             self.assertEqual(out[-1], f'On branch jochi/run-001. To return: git switch {start}')
 
+    def test_resume_from_another_branch_names_the_run_branches_to_resume_from(self):
+        # F-18 gap: state lives only on the run branch, so --resume elsewhere finds no run.
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, actions=self.ACTIONS * 2)
+            start = h.git('branch', '--show-current').strip()
+            h.run(limit=10, pause_after=1)
+            h.git('switch', '-q', start)
+            with self.assertRaises(jochi.Stop) as caught:
+                h.run(resume=True, limit=5)
+            self.assertEqual(str(caught.exception), (
+                'No unfinished run to resume on this branch. Run state is kept on the run branch: '
+                'jochi/run-001. Switch to it (git switch jochi/run-001) and resume there.'
+            ))
+            self.assertEqual(h.git('branch', '--show-current').strip(), start)
+
+            # A completed run is not offered; a broken state on a run branch still is.
+            h.git('switch', '-q', 'jochi/run-001')
+            h.run(resume=True, limit=5)
+            h.git('switch', '-q', '-c', 'jochi/broken', start)
+            (h.root / '.jochi').mkdir()
+            (h.root / '.jochi/state.json').write_text('{not json', encoding='utf-8')
+            h.git('add', '.jochi/state.json')
+            h.git('commit', '-qm', 'broken state')
+            h.git('switch', '-q', start)
+            with self.assertRaisesRegex(jochi.Stop, r'kept on the run branch: jochi/broken\. Switch to it'):
+                h.run(resume=True, limit=5)
+
+            h.git('branch', '-q', '-D', 'jochi/broken')
+            h.git('switch', '-q', '-c', 'jochi/run-002')
+            h.git('switch', '-q', start)
+            with self.assertRaises(jochi.Stop) as caught:
+                h.run(resume=True, limit=5)
+            self.assertEqual(str(caught.exception), 'No unfinished run to resume')
+
     def test_a_run_saved_without_a_start_branch_resumes(self):
         # Runs saved before F-18 have no start_ref: one resumed from another branch learns it from there;
         # one resumed on the run branch prints no return hint rather than a wrong one.

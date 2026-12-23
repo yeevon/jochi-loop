@@ -39,7 +39,7 @@ These are the only supported ways to stop a run. Killing the runner any other wa
 
 The run prints `Stopped: <reason> · <run_id> · step <id> · loop <n> · <total> passes` and exits `1`, except `complete`, which exits `0`. The loop is the most passes any one step has had; the total counts every agent session.
 
-The repository stays on the run branch so you can inspect the result and `--resume`. The last line says how to get back to where the run started, for example `On branch jochi/run-004. To return: git switch main`. Switch back before committing other work. A new run refuses to start on a `jochi/` branch, because it would build on the earlier run's files; `--resume` works from any branch.
+The repository stays on the run branch so you can inspect the result and `--resume`. The last line says how to get back to where the run started, for example `On branch jochi/run-004. To return: git switch main`. Switch back before committing other work. A new run refuses to start on a `jochi/` branch, because it would build on the earlier run's files. The run's state is committed only on its run branch, so run `--resume` there (or on a branch made from it); elsewhere `--resume` names the run branches that can be resumed.
 
 | Stop reason | Meaning | To continue |
 | --- | --- | --- |
