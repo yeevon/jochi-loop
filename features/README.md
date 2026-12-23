@@ -16,6 +16,7 @@ Each feature must pass its automated suite and be proven on a real agent run bef
 | 03.1 | [Maintainer skills, gap coverage, and refactor](03.1-refactor-cleanup/FEATURE.md) | 03 | Implemented |
 | 04 | [Concurrent execution with isolated working copies](04-concurrent-isolation/FEATURE.md) | 03.1 | Implemented |
 | 05 | [Rename to jochi and refresh the docs](05-rename-and-docs/FEATURE.md) | 04 | Implemented |
+| — | [Live-test fixes F-01 to F-22](live-test-observations/README.md) (trial on a real target repo) | 05 | Implemented |
 | 06 | [Quick run with a task and a plain check command](06-quick-run/FEATURE.md) | 05 | Proposed |
 | 07 | [Layered settings and agent defaults](07-settings-agent-defaults/FEATURE.md) | 06 | Proposed |
 | 08 | [`jochi-loop init` starter workflows](08-init-scaffold/FEATURE.md) (optional) | 07 | Proposed |

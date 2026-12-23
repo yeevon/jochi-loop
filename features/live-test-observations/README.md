@@ -93,4 +93,4 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
 
 **F-07, F-08, F-11 and F-18 gap fix tests (on main):** command steps, upstream reports and the resume hint behaved as designed (details in each issue file). Two small gaps were logged as [F-20](F-20.md) and [F-21](F-21.md). Switching agents when Codex neared its quota found [F-22](F-22.md).
 
-Comparison with Ralph on day 1: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run has passed a stage review yet. Pass counts are not comparable because jochi counts each review as a pass (F-10).
+Comparison with Ralph on day 1, as of run-003: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run had passed a stage review. Pass counts were not comparable because jochi counted each review as a pass (F-10). Since then, run-007 passed review-1 and reached stage 2, and the loop count from the F-10 fix makes pass counts comparable.

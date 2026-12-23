@@ -37,7 +37,7 @@ These are the only supported ways to stop a run. Killing the runner any other wa
 
 ## Stop reasons and what to do
 
-The run prints `Stopped: <reason> · <run_id> · step <id> · loop <n> · <total> passes` and exits `1`, except `complete`, which exits `0`. The loop is the most passes any one step has had; the total counts every agent session.
+The run prints `Stopped: <reason> · <run_id> · step <id> · loop <n> · <total> passes` and exits `1`, except `complete`, which exits `0`. The loop is the most passes any one step has had; the total counts every pass, agent sessions and command steps alike. A run stopped before any step ran shows `step none`.
 
 The repository stays on the run branch so you can inspect the result and `--resume`. The last line says how to get back to where the run started, for example `On branch jochi/run-004. To return: git switch main`. Switch back before committing other work. A new run refuses to start on a `jochi/` branch, because it would build on the earlier run's files. The run's state is committed only on its run branch, so run `--resume` there (or on a branch made from it); elsewhere `--resume` names the run branches that can be resumed.
 
@@ -73,7 +73,7 @@ The repository stays on the run branch so you can inspect the result and `--resu
 | `--stop` | Stop the run in this repository from another terminal; its running pass is cancelled. See [Stopping a run](#stopping-a-run). |
 | `--run-check COMMAND` | For agents, not people: run a step's check command at the repository root, pass its output and exit code through, then undo every file it wrote. The pass prompt shows each check in this form. See [Check commands](#check-commands-and-the-findings-contract). |
 
-Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, stop request, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. Errors print `jochi-loop stopped: <reason>` to stderr.
+Exit codes: `0` when the run completes; `1` when it stops for any other reason (limit, stop request, repeated failure, blocker, protected-path edit, check contract violation) or fails validation. `--dry-run` exits `0` when valid, and `1` when `--run-checks` finds a problem. Errors print `jochi-loop stopped: <reason>` to stderr.
 
 ### Pass limit
 
@@ -161,11 +161,11 @@ The check command's **exit code is authoritative**: `0` passes the step, anythin
   - any other name, such as the tool or rule that reported it, or no `owner` at all: the active step fixes it, and the name is kept as the finding's label, shown to the next pass as `<step> (<name>)`.
 - `reason` (non-empty string): what is wrong; shown to the next pass.
 - `check` (optional string): a stable name for the defect. `id` is accepted as an alias; `check` wins when both are present. Failure identity is `(owner, check)`, falling back to `(owner, reason)` when there is no `check`; a label joins it, so two tools reporting the same `check` name stay distinct failures.
+- Output that is empty, not JSON, not a non-empty list, or has malformed items becomes one `check-output` finding owned by the active step, with stdout/stderr snippets. A check that exceeds `--check-timeout` becomes a `timeout` finding; through `--run-check`, the agent sees the same finding, exit code 1, and the check's writes undone.
 
-**Checks may write files** (receipts, baselines, reports). Only the runner's own check run counts: whatever it writes is committed with the pass, without a `writes` check. The agent's prompt shows the check as `tools/jochi-loop --run-check '<check>'`, which runs the check at the repository root, passes through its output and exit code, and then undoes every non-ignored file the check created, changed, or deleted, so the agent's own check runs never fail its pass. The undo writes files directly instead of through git, so it also works when an agent's sandbox makes `.git` read-only. If the undo itself fails, `--run-check` says so (`The check exited N, but undoing its file changes failed, ...`) instead of passing off the failure as the check's result. The undo writes files directly instead of through git, so it also works when an agent's sandbox makes `.git` read-only. If the undo itself fails, `--run-check` says so (`The check exited N, but undoing its file changes failed, ...`) instead of passing off the failure as the check's result.
+**Checks may write files** (receipts, baselines, reports). Only the runner's own check run counts: whatever it writes is committed with the pass, without a `writes` check. The agent's prompt shows the check as `tools/jochi-loop --run-check '<check>'`, which runs the check at the repository root, passes through its output and exit code, and then undoes every non-ignored file the check created, changed, or deleted, so the agent's own check runs never fail its pass. The undo writes files directly instead of through git, so it also works when an agent's sandbox makes `.git` read-only. If the undo itself fails, `--run-check` says so (`The check exited N, but undoing its file changes failed, ...`) instead of passing off the failure as the check's result.
 
 Every check and every agent session runs with `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a JSON list of its ancestors' ids, in topological order) in its environment, so a check can route a finding upstream without hard-coding step ids, and it sees the same values whether the runner or the agent runs it. Step ids must not contain whitespace.
-- Output that is empty, not JSON, not a non-empty list, or has malformed items becomes one `check-output` finding owned by the active step, with stdout/stderr snippets. A check that exceeds `--check-timeout` becomes a `timeout` finding; through `--run-check`, the agent sees the same finding, exit code 1, and the check's writes undone.
 
 ### Blockers
 
@@ -224,7 +224,9 @@ Modules (`workflow` is the base; `runner` is the top):
 | --- | --- |
 | `jochi/workflow.py` | Load, validate, and resolve `workflow.json`; parameters and globs |
 | `jochi/agents.py` | Load, validate, and render `agents.json` |
-| `jochi/workspace.py` | Git operations, change detection, path enforcement, working copies, blockers |
+| `jochi/processes.py` | Process groups: timeouts, cancellation, and killing everything a command started |
+| `jochi/workspace.py` | Git operations, change detection, path enforcement, working copies, blockers, upstream reports, the undo behind `--run-check` |
 | `jochi/checks.py` | Check execution, findings contract, failure ids |
 | `jochi/state.py` | `.jochi/` paths, persistence, scheduling, validation, pass transitions |
 | `jochi/runner.py` | `Runner` orchestration and the CLI |
+| `jochi/check.py` | The gate command: runs the test modules listed in `jochi/requirements.json` |
