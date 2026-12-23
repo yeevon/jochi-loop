@@ -126,7 +126,7 @@ A check may write files, such as a receipt or a baseline. Only the runner's own 
 | A `check-output` finding or a `check contract` stop | The check printed non-JSON, named a sibling or downstream step id as `owner`, or used an owner with whitespace inside it. Print only a JSON list of `{owner, check, reason}`, name only the active step or an ancestor (see `JOCHI_ANCESTORS`) when routing by step id, and join words in other owner names with `_` or `-`. |
 | A finding meant for an ancestor shows up as a label on the active step | The owner does not match the step id exactly (names are case-sensitive). Copy the id from `JOCHI_ANCESTORS`. |
 | A `checks modified` stop | The step's agent needed to edit a protected path. Move what it must change out of `protected`, or into `writes`. |
-| `repeated <id>` after two tries (`<id>` is a failure hash) | The same failure identity, `(owner, check)` or `(owner, reason)`, came back. Drop the `check` name for failures whose text changes, or fix the cause. |
+| `repeated <id>` (`<id>` is a failure hash) | The same failure identity, `(owner, check)` or `(owner, reason)`, came back twice in a row, or 3 times for one step since it last passed. Drop the `check` name for failures whose text changes, or fix the cause. |
 | A `paths` finding names a file your check writes (a receipt or a baseline) | The agent ran the bare check command instead of the `tools/jochi-loop --run-check` form the prompt shows. Do not add the file to `writes`; check that the prompt file does not tell the agent to run the check another way. |
 | Every pass fails with a `paths` finding naming cache or build files | Running the check or tests creates untracked files outside `writes`. Add them to `.gitignore` and commit it. |
 

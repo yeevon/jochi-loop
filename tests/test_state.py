@@ -39,7 +39,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(list(state['steps']), ['a', 'b'])
         self.assertEqual(state['steps']['a'], {
             'status': 'pending', 'findings': [], 'retrigger_findings': [],
-            'attempt_history': [], 'last_failure': None, 'retrigger_failures': {},
+            'attempt_history': [], 'last_failure': None, 'retrigger_failures': {}, 'failure_counts': {},
         })
         self.assertEqual((state['passes'], state['stop_reason'], state['finished']), (0, None, False))
         self.assertIsNot(state['steps']['a'], state['steps']['b'])

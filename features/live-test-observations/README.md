@@ -33,7 +33,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-06](F-06.md) | Shared write paths are repeated in every step | Open | | |
 | [F-07](F-07.md) | No run-start hook for preparing the working tree | Confirmed | | |
 | [F-08](F-08.md) | No step type that runs a command without an agent | Open | | F-04 |
-| [F-09](F-09.md) | Repeat detection only compares consecutive failures | Confirmed | | F-10, [WATCH-004](../backlog/WATCH-004.md) |
+| [F-09](F-09.md) | Repeat detection only compares consecutive failures | Fixed (STORY-064) | [D-10](../../LESSONS.md#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat) accepted | [STORY-064](stories/STORY-064.md), F-10, [WATCH-004](../backlog/WATCH-004.md) |
 | [F-10](F-10.md) | Review sessions use up the pass limit | Fixed (6eb6851) | [D-08](../../LESSONS.md#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count) accepted | [STORY-062](stories/STORY-062.md), F-09 |
 | [F-11](F-11.md) | An agent cannot send work upstream | Confirmed | | F-01 |
 | [F-12](F-12.md) | A typo of a step id becomes a label instead of halting | Fixed (64ca1af) | [D-05](../../LESSONS.md#d-05--owner-names-are-trimmed-exact-and-have-no-inner-whitespace) accepted | [STORY-059](stories/STORY-059.md), F-01 |

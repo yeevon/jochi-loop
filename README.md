@@ -46,7 +46,7 @@ The repository stays on the run branch so you can inspect the result and `--resu
 | `complete` | Every step passed its check. | Nothing. Merge or inspect branch `jochi/<run_id>`. |
 | `limit` | A step that must run again has already had `--limit` passes; the run names it (`Step <id> reached the limit of N passes`). | `--resume --limit N` with a higher `N`. |
 | `stopped` | Ctrl-C, a closed terminal, or `--stop` cancelled the running pass. | `--resume`. |
-| `repeated <id>` | The same failure (owner and check, or owner and reason) came back. | Fix the cause (prompt, check, or output), commit it, then `--resume`. Failure memory resets. |
+| `repeated <id>` | The same failure (owner and check, or owner and reason) came back twice in a row, or a step's pass failed with it 3 times since the step last passed (`Step <id> failed with <id> 3 times since it last passed`). | Fix the cause (prompt, check, or output), commit it, then `--resume`. Failure memory resets. |
 | `blocked` | An agent wrote a valid `blocked.json`. | Resolve what it names, remove `blocked.json`, commit, then `--resume`. |
 | `checks modified` | An edit touched a protected path or `.jochi/**`; everything was reverted. | Fix the step so it does not need that path (or change `protected`), commit, then `--resume`. |
 | `check contract` | A check named a step id that is neither the active step nor one of its ancestors (a sibling or downstream step), or an owner with whitespace inside it. | Fix the check script, commit, then `--resume`. |
@@ -118,7 +118,7 @@ Edits outside the step's `writes` are reverted and reported as a `paths` finding
 
 ### Retriggering
 
-A downstream step's check may report findings owned by one of its ancestors. The runner marks that ancestor `needs_retry` with those findings, resets its descendants, and reruns it, so a reviewer step can send work back to the specialist at fault without rerunning unrelated siblings. The same failure repeating (same owner and check) stops the run as `repeated <id>`.
+A downstream step's check may report findings owned by one of its ancestors. The runner marks that ancestor `needs_retry` with those findings, resets its descendants, and reruns it, so a reviewer step can send work back to the specialist at fault without rerunning unrelated siblings. The same failure repeating (same owner and check) stops the run as `repeated <id>`: twice in a row, or 3 times for one step since that step last passed, which catches a review that cycles through the same few failures (A, B, A, B, A). A failure id names which owners and checks failed, not the specific problems, so a reviewer that keeps finding new problems under the same check name can also stop this way; the per-step limit bounds loops that do not repeat.
 
 ### Concurrent steps
 

@@ -170,6 +170,17 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 | Switch back to the start branch when a run ends | Rejected | The run's state is committed only on the run branch, so `--resume` would find no run, and the result could not be inspected in place. |
 | Only print the branch to return to | Rejected alone | Helps, but a new run started on the run branch would still build on it silently. |
 
+### F-09 · Repeat detection only compares consecutive failures
+
+**Status:** Fixed in [STORY-064](features/live-test-observations/stories/STORY-064.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Count each step's failure ids since it last passed; 3 of one id is a repeat (D-10) | Chosen | Catches cycles with a small change; a step that keeps passing between failures is making progress and is not stopped. |
+| Any recurrence (2) | Rejected | Failure ids name checks, not problems, so run-004's improving reviews (`3c27` twice) would have stopped. |
+| A `--repeat N` flag | Rejected for now | jochi sets the rule; the per-step limit is already the user's knob for cost. |
+| Cap retriggers per step | Superseded | The per-step limit from D-08 already caps them. |
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -185,6 +196,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-07](#d-07--checks-have-their-own-timeout) · Checks have their own timeout | F-17 | Accepted |
 | [D-08](#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count) · The pass limit is per step; the loop is the highest step count | F-10 | Accepted |
 | [D-09](#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) · A run ends on its branch and says how to get back | F-18 | Accepted |
+| [D-10](#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat) · A failure that returns 3 times since the step last passed is a repeat | F-09 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -326,4 +338,19 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 **Consequences:**
 - A branch made from a run branch under another name is not caught; the hint covers that case.
 - Runs saved before D-09 have no `start_ref`; they still resume, and print no hint when the start is unknown.
+
+### D-10 · A failure that returns 3 times since the step last passed is a repeat
+
+**Status:** Accepted · **Issues:** [F-09](features/live-test-observations/F-09.md) · Related: [WATCH-004](features/backlog/WATCH-004.md)
+
+**Context:** In run-003 a review cycled through three failure ids until the pass limit, and the back-to-back rule never fired. Reviewers are reset on every retrigger round, so their back-to-back memory never builds up.
+
+**Decision:**
+- Each step counts its failure ids since it last passed. The third occurrence of one id stops the run as `repeated <id>`.
+- Retriggers do not reset the count; the step's own clean pass and a resume after a `repeated` stop do.
+- The limit is fixed at 3, with no flag.
+
+**Consequences:**
+- A reviewer that finds new problems under the same check names stops after 3 rounds; item-level identity (WATCH-004) is the fix if real runs show that.
+- With D-08, a non-converging loop is stopped by whichever comes first: the repeat or the per-step limit.
 

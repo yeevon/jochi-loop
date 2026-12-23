@@ -759,6 +759,72 @@ class PassLimitPerStepTests(unittest.TestCase):
 
 
 
+
+class RecurringFailureTests(unittest.TestCase):
+    # F-09: a failure id that comes back REPEAT_LIMIT times for one step since it last passed stops the run,
+    # even when it never comes back twice in a row.
+    def harness(self, tmp, plan):
+        """`plan` is a list of (step id, failing check name or None) in pass order; failures blame step1."""
+        actions, queue = [], []
+        for n, (sid, check) in enumerate(plan, start=1):
+            name = 'one' if sid == 'step1' else 'two'
+            actions.append({'write': {f'out/alpha/{name}.json': {'ok': True, 'n': n}}})
+            queue.append({'exit': 1, 'findings': [{'owner': 'step1', 'check': check, 'reason': 'Redo'}]}
+                         if check else {'exit': 0})
+        workflow = two_step_workflow()
+        workflow['steps'][1]['after'] = ['step1']
+        return RepoHarness(tmp, workflow=workflow, actions=actions, check_queue=queue)
+
+    def test_a_review_cycle_stops_as_repeated_on_the_third_return(self):
+        cycle = [('step1', None), ('step2', 'a'), ('step1', None), ('step2', 'b')] * 2 + [('step1', None), ('step2', 'a')]
+        with tempfile.TemporaryDirectory() as tmp:
+            h = self.harness(tmp, cycle + [('step1', None), ('step2', 'a'), ('step1', None), ('step2', None)])
+            out = []
+            state = h.run(limit=20, out=out.append)
+            fid = jochi.failure_id([{'owner': 'step1', 'check': 'a'}])
+            self.assertEqual((state['stop_reason'], state['passes']), (f'repeated {fid}', 10))
+            self.assertEqual(state['steps']['step2']['failure_counts'][fid], 3)
+            self.assertEqual(out[-3:-1], [
+                f'Step step2 failed with {fid} 3 times since it last passed',
+                f"Stopped: repeated {fid} · run-001 · step step1 · loop 5 · 10 passes",
+            ])
+
+            # Resuming forgets the counts, as it forgets the back-to-back memory.
+            resumed = h.run(resume=True, limit=20)
+            self.assertEqual((resumed['stop_reason'], resumed['passes']), ('complete', 14))
+
+    def test_failures_that_keep_changing_run_to_the_limit(self):
+        plan = []
+        for check in 'abcd':
+            plan += [('step1', None), ('step2', check)]
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.harness(tmp, plan).run(limit=4)
+            self.assertEqual((state['stop_reason'], state['passes']), ('limit', 8))
+
+    def test_the_count_restarts_when_the_step_passes(self):
+        plan = []
+        for review in ('b1', 'b2'):
+            plan += [('step1', 'a'), ('step1', None), ('step2', review)]
+        plan += [('step1', 'a'), ('step1', None), ('step2', None)]
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.harness(tmp, plan).run(limit=20)
+            self.assertEqual((state['stop_reason'], state['passes']), ('complete', 9))
+            self.assertEqual(state['steps']['step1']['failure_counts'], {})
+
+    def test_a_run_saved_without_failure_counts_resumes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = self.harness(tmp, [('step1', None), ('step2', None)])
+            h.run(limit=10, pause_after=1)
+            saved = h.state()
+            for entry in saved['steps'].values():
+                del entry['failure_counts']
+            (h.root / '.jochi/state.json').write_text(json.dumps(saved, indent=2), encoding='utf-8')
+            h.git('commit', '-qam', 'state saved before failure_counts')
+            resumed = h.run(resume=True, limit=10, manual_subjects=('state saved before failure_counts',))
+            self.assertEqual(resumed['stop_reason'], 'complete')
+            self.assertEqual(resumed['steps']['step2']['failure_counts'], {})
+
+
 class ReturnToStartBranchTests(unittest.TestCase):
     # F-18: a run records where it started, says how to get back, and no new run starts on a run branch.
     ACTIONS = [{'write': {'out/alpha/one.json': {'ok': True}}}, {'write': {'out/alpha/two.json': {'ok': True}}}]

@@ -648,9 +648,17 @@ class Runner:
             state_store.steps_at_limit(self.state, self.workflow, self.limit)
             if self.state['stop_reason'] == 'limit' else []
         )
+        repeated_fid = self.state['stop_reason'].removeprefix('repeated ')
+        recurring = (
+            state_store.recurring_failure(self.state, repeated_fid)
+            if repeated_fid != self.state['stop_reason'] else None
+        )
         try:
             for sid in at_limit:
                 self.out(f'Step {sid} reached the limit of {self.limit} passes')
+            if recurring:
+                sid, count = recurring
+                self.out(f'Step {sid} failed with {repeated_fid} {count} times since it last passed')
             self.out(
                 f"Stopped: {self.state['stop_reason']} · {self.state['run_id']} · step {step_label}"
                 f" · loop {state_store.loop_count(self.state)} · {self.state['passes']} passes"

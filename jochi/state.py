@@ -16,6 +16,8 @@ JOCHI_DIR = Path('.jochi')
 STATE = JOCHI_DIR / 'state.json'
 PROGRESS = JOCHI_DIR / 'progress.md'
 RUNS = JOCHI_DIR / 'runs'
+# F-09: a step whose passes fail with the same failure id this often since it last passed is cycling.
+REPEAT_LIMIT = 3
 
 
 def new_step_state():
@@ -26,6 +28,7 @@ def new_step_state():
         'attempt_history': [],
         'last_failure': None,
         'retrigger_failures': {},
+        'failure_counts': {},
     }
 
 
@@ -234,6 +237,15 @@ def validate_steps_state(previous, resolved):
                     'must be a non-empty string'
                 )
 
+        counts = entry.get('failure_counts', {})  # absent in runs saved before F-09
+        if not isinstance(counts, dict) or not all(
+            isinstance(fid, str) and fid.strip() and not isinstance(n, bool) and isinstance(n, int) and n >= 1
+            for fid, n in counts.items()
+        ):
+            raise Stop(
+                f"Invalid state file {STATE}: steps[{sid!r}].failure_counts must map failure ids to counts >= 1"
+            )
+
     steps_by_id = resolved['steps_by_id']
     for sid in order:
         entry = steps_state[sid]
@@ -274,10 +286,13 @@ def prepare_resume_state(previous, resolved, agent_name):
     A `repeated` stop forgets failure memory, otherwise the first pass would stop again at once.
     """
     prev_stop = previous.get('stop_reason')
+    for entry in previous['steps'].values():
+        entry.setdefault('failure_counts', {})
     if isinstance(prev_stop, str) and prev_stop.startswith('repeated '):
         for entry in previous['steps'].values():
             entry['last_failure'] = None
             entry['retrigger_failures'] = {}
+            entry['failure_counts'] = {}
     previous['steps'] = {sid: previous['steps'][sid] for sid in resolved['order']}
     previous['stop_reason'] = None
     previous['finished'] = False
@@ -291,13 +306,31 @@ def apply_check_result(state, workflow, step_id, guard_findings, check_findings)
     Mutates only `state`. `notice` is the check-contract message the caller should print, else None.
     """
     if guard_findings:
-        return _tainted_pass(state, step_id, guard_findings, check_findings)
-    if not check_findings:
+        result = _tainted_pass(state, step_id, guard_findings, check_findings)
+    elif not check_findings:
         return _clean_pass(state, workflow, step_id)
-    bad_owners, allowed = checks.invalid_owners(step_id, workflow['ancestors'][step_id], check_findings)
-    if bad_owners:
-        return _contract_halt(state, step_id, bad_owners, allowed)
-    return _failed_check(state, workflow, step_id, check_findings)
+    else:
+        bad_owners, allowed = checks.invalid_owners(step_id, workflow['ancestors'][step_id], check_findings)
+        if bad_owners:
+            return _contract_halt(state, step_id, bad_owners, allowed)
+        result = _failed_check(state, workflow, step_id, check_findings)
+    # F-09: the back-to-back rules miss a cycle (A, B, A, B, ...); count each failure since the step
+    # last passed. Retriggers do not reset the count, because a reviewer is reset on every round.
+    outcome = result[0]
+    counts = state['steps'][step_id]['failure_counts']
+    counts[outcome] = counts.get(outcome, 0) + 1
+    if counts[outcome] >= REPEAT_LIMIT and not state['stop_reason']:
+        state['stop_reason'] = f'repeated {outcome}'
+    return result
+
+
+def recurring_failure(state, fid):
+    """Return (step_id, count) for the step that failed with `fid` REPEAT_LIMIT times, else None."""
+    for sid, entry in state['steps'].items():
+        count = entry['failure_counts'].get(fid, 0)
+        if count >= REPEAT_LIMIT:
+            return sid, count
+    return None
 
 
 def _tainted_pass(state, step_id, guard_findings, check_findings):
@@ -322,6 +355,7 @@ def _clean_pass(state, workflow, step_id):
     step_state['findings'] = []
     step_state['retrigger_findings'] = []
     step_state['last_failure'] = None
+    step_state['failure_counts'] = {}
     return 'pass', None, None
 
 
