@@ -471,7 +471,7 @@ class StateHistoryAndResumeTests(unittest.TestCase):
                     set(snap.keys()),
                     {
                         'run_id', 'workflow', 'params', 'agent', 'branch', 'step_id',
-                        'steps', 'passes', 'stop_reason', 'finished', 'start_ref',
+                        'steps', 'passes', 'stop_reason', 'finished', 'start_ref', 'computed',
                     },
                 )
                 self.assertEqual(

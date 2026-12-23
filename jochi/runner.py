@@ -123,8 +123,43 @@ class Runner:
             params = provided_params
 
         raw_wf = load_workflow(self.root, wf_ref)
-        resolved = resolve_workflow(self.root, raw_wf, params)
+        compute = self.compute_parameter
+        if previous is not None:
+            # F-02: a resumed run keeps the values its start computed, even if a command would now print another.
+            saved = previous.get('computed', {})
+            if not isinstance(saved, dict) or not all(isinstance(v, str) for v in saved.values()):
+                raise Stop(f"Invalid state file {STATE}: 'computed' must map names to strings")
+            if list(saved) != list(raw_wf['computed']):
+                raise Stop(
+                    f"The workflow's computed parameters ({', '.join(raw_wf['computed']) or 'none'}) differ from "
+                    f"those saved for unfinished run {previous['run_id']} ({', '.join(saved) or 'none'})"
+                )
+            compute = lambda name, command: saved[name]
+        resolved = resolve_workflow(self.root, raw_wf, params, compute)
         return wf_ref, resolved
+
+    def compute_parameter(self, name, command):
+        """F-02: run a computed parameter's command once; its single line of output is the value."""
+        try:
+            with workspace.undoing_writes(self.root):
+                result = processes.run_group(
+                    command, shell=True, cwd=self.root, timeout=self.check_timeout, should_stop=lambda: False,
+                )
+        except subprocess.TimeoutExpired:
+            raise Stop(f'Computed parameter {name!r} timed out after {self.check_timeout}s: {command}') from None
+        if result.returncode:
+            detail = result.stderr.strip()
+            raise Stop(
+                f'Computed parameter {name!r} command exited {result.returncode}: {command}'
+                + (f'\n{detail}' if detail else '')
+            )
+        value = result.stdout.removesuffix('\n')
+        if not value.strip() or '\n' in value:
+            raise Stop(
+                f'Computed parameter {name!r} must print exactly one non-empty line; '
+                f'{command} printed {result.stdout!r}'
+            )
+        return value
 
     def _prepare_agent(self, resolved, previous=None):
         """Load agents configuration, select the active agent, and verify its executable.
@@ -196,7 +231,7 @@ class Runner:
         return tuple(step['writes']) + COMMON_WRITES
 
     def prompt(self, step, findings):
-        params = self.workflow['params']
+        params = {**self.workflow['params'], **self.workflow['computed'], **step['vars']}
         params_block = '\n'.join(f'- {k}: {v}' for k, v in params.items()) if params else 'None.'
         raw_instructions = (self.root / step['prompt']).read_text(encoding='utf-8').strip()
         instructions = substitute_known(raw_instructions, params)
@@ -717,6 +752,7 @@ class Runner:
             self.workflow['order'],
         )
         self.state['start_ref'] = self.start_ref
+        self.state['computed'] = dict(self.workflow['computed'])
         self.state['step_id'] = self.next_ready_step()
 
     def run(self):
@@ -794,6 +830,8 @@ class Runner:
         if resolved['params']:
             params_str = ', '.join(f'{k}={v}' for k, v in resolved['params'].items())
             lines.append(f'Parameters: {params_str}')
+        if resolved['computed']:
+            lines.append('Computed: ' + ', '.join(f'{k}={v}' for k, v in resolved['computed'].items()))
         if self.max_workers > 1:
             for group in concurrent_groups(resolved):
                 lines.append('Concurrent: ' + ', '.join(group))
@@ -806,6 +844,8 @@ class Runner:
                 lines.append(f'Step {idx + 1}: {sid}')
             after_str = ', '.join(step['after']) if step['after'] else 'none'
             lines.append(f'  after: {after_str}')
+            if step['vars']:
+                lines.append('  vars: ' + ', '.join(f'{k}={v}' for k, v in step['vars'].items()))
             if step['run'] is not None:
                 lines.append(f"  run: {step['run']}")
             else:

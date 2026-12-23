@@ -108,10 +108,12 @@ A run refuses to start on a dirty working tree and refuses to start while an unf
 ```
 
 - `parameters`: names you must supply with `--param`. `{name}` placeholders are substituted in `protected`, `writes`, `check`, `run`, and prompt files. Unknown placeholders are rejected before any pass runs.
+- `computed` (optional): parameters the workflow works out instead of taking with `--param`, as `{"name": "shell command"}`, for example a file path looked up from another parameter. Each command runs once when a run starts, in the order given, from the repository root and bounded by `--check-timeout`; it may use parameters and earlier computed parameters, and its file changes are undone. It must exit `0` and print exactly one non-empty line, which becomes the value; anything else stops before the run starts. `--dry-run` shows the values. A resumed run keeps the values its start computed.
 - `protected`: path globs the agent may never touch. `.jochi/**` is always protected.
 - `write_groups` (optional): named lists of path globs that several steps may write, for example `{"stage": ["out/{topic}/trail.jsonl", "out/{topic}/*.md"]}`. A step lists `"@stage"` in its `writes` to include them. Every group must be used, and a group cannot include another.
 - `steps[].id`: unique step name. `prompt`: instructions file (relative to the repository root). `writes`: the only paths this step may change (plus a root `blocked.json` and `upstream.json`). `check`: a shell command run from the repository root after every pass.
 - `steps[].run` (instead of `prompt`): makes a [command step](#command-steps), which runs this shell command instead of an agent session. Its `check` is optional.
+- `steps[].vars` (optional): values for this step only, as `{"name": "value"}`, used like parameters in its prompt file and its `prompt`, `run`, `writes`, `check`, and the write groups it includes. Several steps can then share one prompt file, for example review steps that differ only by `{"part": "2"}`. A name cannot repeat a parameter's.
 - `steps[].after` (optional): step IDs that must pass first. Omitting it everywhere gives a linear workflow in declared order. Steps run in topological order, ties broken by declaration order; one at a time by default, or concurrently with `--max-workers`. Cycles and unknown IDs are rejected.
 - Globs are segment-aware: `*` stays within one path segment, `**` crosses directories.
 

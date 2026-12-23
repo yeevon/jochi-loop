@@ -120,6 +120,17 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 | Refuse to run on a dirty tree | Rejected | The runner already does. The bug happens mid-pass, when the tree is dirty by design. |
 | Ask target repos to avoid unusual file names, or set `core.quotepath=false` | Rejected | A rule for authors (L-04), and `core.quotepath=false` still quotes names with quotes, backslashes or control characters. |
 
+### F-02, F-03 · Derived parameters and per-step values
+
+**Status:** Fixed in F-02/F-03 fix
+
+| Issue | Option | Verdict | Reason |
+| --- | --- | --- | --- |
+| F-02 | `computed`: a shell command per parameter, run once at start, value saved for resume | Chosen | The target repository owns the lookup; the runner only fixes when it runs, what output is valid, and that a resume does not drift. |
+| F-02 | A command step that writes the value to a file | Rejected | Paths in `writes` and `check` cannot read a file, and every prompt would have to repeat the lookup. |
+| F-03 | Per-step `vars`, substituted like parameters | Chosen | One shared prompt file stays one file; the value is explicit in `workflow.json`, not inferred by the agent from the step id. |
+| F-03 | A prompt file per step | Rejected | Copies that differ by one number drift apart. |
+
 ### F-05, F-06 · Checks untested before a run; shared write paths repeated
 
 **Status:** Fixed in 0703b24

@@ -133,5 +133,162 @@ class WriteGroupTests(unittest.TestCase):
                     h.dry_run()
 
 
+
+def shared_prompt_workflow():
+    """Two steps that share one prompt file and differ only by their `vars`."""
+    def step(part, after):
+        return {
+            'id': f'part-{part}', 'prompt': 'prompts/part.md', 'vars': {'part': part}, 'after': after,
+            'writes': ['out/{item}/part-{part}.json'],
+            'check': f'{PY} checks/verify.py part-{{part}} out/{{item}}/part-{{part}}.json',
+        }
+    return {'parameters': ['item'], 'protected': two_step_workflow()['protected'],
+            'steps': [step('1', []), step('2', ['part-1'])]}
+
+
+SHARED_PROMPT = {'prompts/part.md': 'Write out/{item}/part-{part}.json for part {part}; leave {other} as is.\n'}
+
+
+class StepVarsTests(unittest.TestCase):
+    # F-03: steps that share a prompt file get their own values from `vars`, used like parameters.
+    def test_each_step_resolves_its_own_values_in_prompt_writes_and_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=shared_prompt_workflow(), files=SHARED_PROMPT, actions=[
+                {'write': {'out/alpha/part-1.json': {'ok': True}}},
+                {'write': {'out/alpha/part-2.json': {'ok': True}}},
+            ])
+            preview = h.dry_run()
+            self.assertIn('  vars: part=2\n  prompt: prompts/part.md\n  writes: out/alpha/part-2.json\n'
+                          f'  check: {PY} checks/verify.py part-2 out/alpha/part-2.json', preview)
+            state = h.run(limit=5)
+            self.assertEqual(state['stop_reason'], 'complete')
+            prompts = [call['prompt'] for call in h.calls()]
+            self.assertIn('Write out/alpha/part-1.json for part 1; leave {other} as is.', prompts[0])
+            self.assertIn('- item: alpha\n- part: 1', prompts[0])
+            self.assertIn('Write out/alpha/part-2.json for part 2;', prompts[1])
+
+    def test_a_write_group_may_use_the_steps_vars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workflow = shared_prompt_workflow()
+            workflow['write_groups'] = {'notes': ['out/{item}/notes-{part}.md']}
+            for step in workflow['steps']:
+                step['writes'].append('@notes')
+            h = RepoHarness(tmp, workflow=workflow, files=SHARED_PROMPT)
+            self.assertIn('  writes: out/alpha/part-1.json, out/alpha/notes-1.md', h.dry_run())
+
+    def test_bad_vars_are_refused(self):
+        cases = [
+            ('same as a parameter', {'item': 'x'}, "Step 'part-1' variable 'item' has the same name as a workflow parameter"),
+            ('not a string', {'part': 1}, "Step 'part-1' variable 'part' must be a string"),
+            ('bad name', {'part': '1', 'a b': 'x'}, "Invalid variable name 'a b' in step 'part-1' 'vars'"),
+            ('not an object', ['part'], "Step 'part-1' 'vars' must be an object"),
+            ('missing in a step', {}, "Unknown placeholder \\{part\\} in step 'part-1' 'writes\\[0\\]'"),
+        ]
+        for label, step_vars, message in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                workflow = shared_prompt_workflow()
+                workflow['steps'][0]['vars'] = step_vars
+                h = RepoHarness(tmp, workflow=workflow, files=SHARED_PROMPT)
+                with self.assertRaisesRegex(jochi.Stop, message):
+                    h.dry_run()
+
+
+def computed_workflow(command):
+    workflow = two_step_workflow()
+    workflow['computed'] = {'slug': command}
+    workflow['steps'][0]['writes'] = ['out/{slug}/*.json']
+    workflow['steps'][0]['check'] = f'{PY} checks/verify.py step1 out/{{slug}}/one.json'
+    return workflow
+
+
+READ_NAME = f'{PY} -c "import pathlib; print(pathlib.Path(\'names/{{item}}.txt\').read_text().strip())"'
+
+
+class ComputedParameterTests(unittest.TestCase):
+    # F-02: a computed parameter is the one line its command prints when the run starts.
+    def test_the_value_is_used_like_a_parameter_and_kept_on_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=computed_workflow(READ_NAME), files={'names/alpha.txt': 'lamp\n'}, actions=[
+                {'write': {'out/lamp/one.json': {'ok': True}}},
+                {'write': {'out/alpha/two.json': {'ok': True}}},
+            ])
+            preview = h.dry_run()
+            self.assertIn('Parameters: item=alpha\nComputed: slug=lamp', preview)
+            self.assertIn(f'  check: {PY} checks/verify.py step1 out/lamp/one.json', preview)
+            paused = h.run(limit=5, pause_after=1)
+            self.assertEqual(paused['computed'], {'slug': 'lamp'})
+            self.assertIn('- item: alpha\n- slug: lamp', h.calls()[0]['prompt'])
+
+            # The command would now print another value; the resumed run keeps the one it started with.
+            h.root.joinpath('names/alpha.txt').write_text('torch\n', encoding='utf-8')
+            h.git('commit', '-qam', 'rename')
+            state = h.run(resume=True, limit=5, manual_subjects=('rename',))
+            self.assertEqual((state['stop_reason'], state['computed']), ('complete', {'slug': 'lamp'}))
+            self.assertIn('- slug: lamp', h.calls()[-1]['prompt'])
+
+    def test_a_resume_refuses_a_changed_set_of_computed_parameters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=computed_workflow(READ_NAME), files={'names/alpha.txt': 'lamp\n'}, actions=[
+                {'write': {'out/lamp/one.json': {'ok': True}}},
+            ])
+            h.run(limit=5, pause_after=1)
+            workflow = computed_workflow(READ_NAME)
+            workflow['computed']['extra'] = 'echo x'
+            h.root.joinpath('workflow.json').write_text(json.dumps(workflow), encoding='utf-8')
+            with self.assertRaisesRegex(jochi.Stop, "computed parameters \\(slug, extra\\) differ from those saved "
+                                                    "for unfinished run run-001 \\(slug\\)"):
+                h.runner(resume=True)._prepare_config(h.state())
+            corrupted = dict(h.state(), computed={'slug': 1})
+            with self.assertRaisesRegex(jochi.Stop, "'computed' must map names to strings"):
+                h.runner(resume=True)._prepare_config(corrupted)
+
+    def test_the_commands_file_changes_are_undone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            command = f'{PY} -c "import pathlib; pathlib.Path(\'litter.txt\').write_text(\'x\'); print(\'lamp\')"'
+            h = RepoHarness(tmp, workflow=computed_workflow(command))
+            self.assertIn('Computed: slug=lamp', h.dry_run())
+            self.assertFalse((h.root / 'litter.txt').exists())
+
+    def test_bad_computed_parameters_are_refused(self):
+        cases = [
+            ('fails', f'{PY} -c "import sys; sys.exit(\'no name\')"',
+             "Computed parameter 'slug' command exited 1: .*\nno name"),
+            ('two lines', 'printf "a\\nb\\n"', "Computed parameter 'slug' must print exactly one non-empty line"),
+            ('empty', 'true', "Computed parameter 'slug' must print exactly one non-empty line"),
+            ('slow', f'{PY} -c "import time; time.sleep(30)"', "Computed parameter 'slug' timed out after 1s"),
+            ('unknown placeholder', 'echo {later}', "Unknown placeholder \\{later\\} in computed parameter 'slug'"),
+        ]
+        for label, command, message in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                h = RepoHarness(tmp, workflow=computed_workflow(command))
+                with self.assertRaisesRegex(jochi.Stop, message):
+                    h.dry_run(check_timeout=1)
+
+    def test_bad_declarations_and_passing_one_with_param_are_refused(self):
+        cases = [
+            ('also a parameter', {'item': 'echo x'}, "Computed parameter 'item' is also listed in parameters"),
+            ('bad name', {'a b': 'echo x'}, "Invalid computed parameter name in workflow: 'a b'"),
+            ('not an object', ['echo x'], "Workflow 'computed' must be an object"),
+            ('empty command', {'slug': ' '}, "Computed parameter 'slug' must be a non-empty string"),
+        ]
+        for label, computed, message in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                workflow = computed_workflow('echo lamp')
+                workflow['computed'] = computed
+                h = RepoHarness(tmp, workflow=workflow)
+                with self.assertRaisesRegex(jochi.Stop, message):
+                    h.dry_run()
+        with tempfile.TemporaryDirectory() as tmp:
+            h = RepoHarness(tmp, workflow=computed_workflow('echo lamp'))
+            with self.assertRaisesRegex(jochi.Stop, 'computed by the workflow, not passed with --param: slug'):
+                h.dry_run(params=['item=alpha', 'slug=x'])
+            # A later computed parameter may use an earlier one.
+            workflow = computed_workflow('echo lamp')
+            workflow['computed']['shout'] = 'echo {slug}-{item}'
+            workflow['steps'][1]['writes'] = ['out/{shout}/two.json']
+            h.root.joinpath('workflow.json').write_text(json.dumps(workflow), encoding='utf-8')
+            self.assertIn('Computed: slug=lamp, shout=lamp-alpha', h.dry_run())
+
+
 if __name__ == '__main__':
     unittest.main()

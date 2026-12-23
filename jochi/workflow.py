@@ -135,13 +135,29 @@ def load_workflow(root, spec='workflow.json'):
         seen_params.add(item)
         parameters.append(item)
 
+    # F-02: a computed parameter's value is the one line its command prints when the run starts.
+    raw_computed = data.get('computed', {})
+    if not isinstance(raw_computed, dict):
+        raise Stop("Workflow 'computed' must be an object mapping parameter names to shell commands")
+    computed = {}
+    for name, command in raw_computed.items():
+        if not _PARAM_NAME.match(name):
+            raise Stop(f'Invalid computed parameter name in workflow: {name!r}')
+        if name in seen_params:
+            raise Stop(f'Computed parameter {name!r} is also listed in parameters')
+        command = _require_non_empty_str(command, f'Computed parameter {name!r}')
+        # Only parameters and earlier computed parameters are known when this command runs.
+        substitute(command, [*parameters, *computed], None, context=f'computed parameter {name!r}')
+        computed[name] = command
+    names = [*parameters, *computed]
+
     raw_protected = data.get('protected', [])
     if not isinstance(raw_protected, list):
         raise Stop("Workflow 'protected' must be a list of path globs")
     protected = []
     for idx, item in enumerate(raw_protected):
         glob = _require_non_empty_str(item, f"Workflow 'protected[{idx}]'")
-        substitute(glob, parameters, None, context=f'protected[{idx}]')
+        substitute(glob, names, None, context=f'protected[{idx}]')
         protected.append(glob)
 
     # F-06: write paths shared by several steps are named once and referenced as `@name` in `writes`.
@@ -159,7 +175,6 @@ def load_workflow(root, spec='workflow.json'):
             glob = _require_non_empty_str(item, f"Write group {name!r}[{g_idx}]")
             if glob.startswith('@'):
                 raise Stop(f'Write group {name!r} cannot include another group ({glob})')
-            substitute(glob, parameters, None, context=f"write group {name!r}[{g_idx}]")
             globs.append(glob)
         write_groups[name] = globs
     used_groups = set()
@@ -185,16 +200,31 @@ def load_workflow(root, spec='workflow.json'):
                 f"Step {step_id!r} cannot specify 'agent'; select one agent per run via --agent or agents.json"
             )
 
+        # F-03: per-step values, used like parameters in this step's prompt, run, writes and check.
+        raw_vars = raw_step.get('vars', {})
+        if not isinstance(raw_vars, dict):
+            raise Stop(f"Step {step_id!r} 'vars' must be an object mapping names to string values")
+        step_vars = {}
+        for name, value in raw_vars.items():
+            if not _PARAM_NAME.match(name):
+                raise Stop(f"Invalid variable name {name!r} in step {step_id!r} 'vars'")
+            if name in names:
+                raise Stop(f"Step {step_id!r} variable {name!r} has the same name as a workflow parameter")
+            if not isinstance(value, str):
+                raise Stop(f"Step {step_id!r} variable {name!r} must be a string")
+            step_vars[name] = value
+        step_names = [*names, *step_vars]
+
         # F-07/F-08: an agent step has a `prompt`; a command step has a `run` command and no agent session.
         if ('prompt' in raw_step) == ('run' in raw_step):
             raise Stop(f"Step {step_id!r} needs exactly one of 'prompt' (an agent step) or 'run' (a command step)")
         prompt = run = None
         if 'prompt' in raw_step:
             prompt = _require_non_empty_str(raw_step['prompt'], f"Step {step_id!r} 'prompt'")
-            substitute(prompt, parameters, None, context=f"step {step_id!r} 'prompt'")
+            substitute(prompt, step_names, None, context=f"step {step_id!r} 'prompt'")
         else:
             run = _require_non_empty_str(raw_step['run'], f"Step {step_id!r} 'run'")
-            substitute(run, parameters, None, context=f"step {step_id!r} 'run'")
+            substitute(run, step_names, None, context=f"step {step_id!r} 'run'")
 
         raw_writes = raw_step.get('writes')
         if not isinstance(raw_writes, list) or not raw_writes:
@@ -208,16 +238,20 @@ def load_workflow(root, spec='workflow.json'):
                     known = ', '.join(write_groups) or 'none'
                     raise Stop(f"Step {step_id!r} 'writes[{w_idx}]' names unknown write group {glob!r} (defined: {known})")
                 used_groups.add(group)
-                writes.extend(g for g in write_groups[group] if g not in writes)
+                for g_idx, group_glob in enumerate(write_groups[group]):
+                    substitute(group_glob, step_names, None,
+                               context=f"write group {group!r}[{g_idx}] (used by step {step_id!r})")
+                    if group_glob not in writes:
+                        writes.append(group_glob)
                 continue
-            substitute(glob, parameters, None, context=f"step {step_id!r} 'writes[{w_idx}]'")
+            substitute(glob, step_names, None, context=f"step {step_id!r} 'writes[{w_idx}]'")
             if glob not in writes:
                 writes.append(glob)
 
         check = None  # optional for a command step, whose own exit code and findings already judge it
         if prompt is not None or 'check' in raw_step:
             check = _require_non_empty_str(raw_step.get('check'), f"Step {step_id!r} 'check'")
-            substitute(check, parameters, None, context=f"step {step_id!r} 'check'")
+            substitute(check, step_names, None, context=f"step {step_id!r} 'check'")
 
         if 'after' in raw_step:
             raw_after = raw_step['after']
@@ -235,7 +269,7 @@ def load_workflow(root, spec='workflow.json'):
             after.append(dep_id)
 
         step = dict(raw_step)
-        step.update(id=step_id, prompt=prompt, run=run, writes=writes, check=check, after=after)
+        step.update(id=step_id, vars=step_vars, prompt=prompt, run=run, writes=writes, check=check, after=after)
         steps.append(step)
 
     unused = [name for name in write_groups if name not in used_groups]
@@ -246,6 +280,7 @@ def load_workflow(root, spec='workflow.json'):
     graph = _build_dependency_graph(steps)
     return {
         'parameters': parameters,
+        'computed': computed,
         'protected': protected,
         'steps': steps,
         **graph,
@@ -316,10 +351,17 @@ def _build_dependency_graph(steps):
     }
 
 
-def resolve_workflow(root, workflow, params):
-    """Validate parameter values, resolve placeholders, and verify step prompt files exist."""
+def resolve_workflow(root, workflow, params, compute=None):
+    """Validate parameter values, resolve placeholders, and verify step prompt files exist.
+
+    `compute(name, command)` returns a computed parameter's value; `command` has its placeholders filled.
+    Only a workflow with `computed` parameters needs it.
+    """
     declared = workflow['parameters']
     declared_set = set(declared)
+    passed_computed = [k for k in params if k in workflow['computed']]
+    if passed_computed:
+        raise Stop(f"Parameter(s) computed by the workflow, not passed with --param: {', '.join(passed_computed)}")
     unknown = [k for k in params if k not in declared_set]
     if unknown:
         raise Stop(f"Unknown parameter(s): {', '.join(unknown)}")
@@ -328,8 +370,15 @@ def resolve_workflow(root, workflow, params):
         raise Stop(f"Missing required parameter(s): {', '.join(missing)}")
 
     ordered_params = {k: str(params[k]) for k in declared}
+    values = dict(ordered_params)
+    computed = {}
+    for name, command in workflow['computed'].items():
+        computed[name] = values[name] = compute(
+            name, substitute(command, list(values), values, context=f'computed parameter {name!r}'),
+        )
+    names = list(values)
     resolved_protected = [
-        substitute(glob, declared, ordered_params, context=f'protected[{idx}]')
+        substitute(glob, names, values, context=f'protected[{idx}]')
         for idx, glob in enumerate(workflow['protected'])
     ]
 
@@ -337,20 +386,22 @@ def resolve_workflow(root, workflow, params):
     resolved_steps = []
     for step in workflow['steps']:
         step_id = step['id']
+        step_values = {**values, **step['vars']}
+        step_names = list(step_values)
         prompt_rel = run = None
         if step['prompt'] is not None:
-            prompt_rel = substitute(step['prompt'], declared, ordered_params, context=f"step {step_id!r} 'prompt'")
+            prompt_rel = substitute(step['prompt'], step_names, step_values, context=f"step {step_id!r} 'prompt'")
             if not (root_path / prompt_rel).is_file():
                 raise Stop(f'Missing prompt file for step {step_id!r}: {prompt_rel}')
         else:
-            run = substitute(step['run'], declared, ordered_params, context=f"step {step_id!r} 'run'")
+            run = substitute(step['run'], step_names, step_values, context=f"step {step_id!r} 'run'")
         writes = [
-            substitute(glob, declared, ordered_params, context=f"step {step_id!r} 'writes[{idx}]'")
+            substitute(glob, step_names, step_values, context=f"step {step_id!r} 'writes[{idx}]'")
             for idx, glob in enumerate(step['writes'])
         ]
         check = None
         if step['check'] is not None:
-            check = substitute(step['check'], declared, ordered_params, context=f"step {step_id!r} 'check'")
+            check = substitute(step['check'], step_names, step_values, context=f"step {step_id!r} 'check'")
         resolved = dict(step)
         resolved.update(prompt=prompt_rel, run=run, writes=writes, check=check, after=list(step['after']))
         resolved_steps.append(resolved)
@@ -358,6 +409,7 @@ def resolve_workflow(root, workflow, params):
     return {
         'parameters': list(declared),
         'params': ordered_params,
+        'computed': computed,
         'protected': resolved_protected,
         'steps': resolved_steps,
         'order': list(workflow['order']),
