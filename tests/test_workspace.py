@@ -1,4 +1,5 @@
 """Direct unit tests for jochi.workspace against throwaway git directories."""
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import json
 import os
@@ -6,6 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -496,6 +499,35 @@ class WorkingCopyTests(unittest.TestCase):
         with self.assertRaisesRegex(workspace.Stop, r'^git failed: worktree add --detach '):
             workspace.create_copy(self.root, 'no-such-commit', 'run-001', 'step')
         self.assertEqual(list(self.temp_dir.iterdir()), [])
+        self.assertEqual(self.registered(), [])
+
+    def test_worktree_commands_from_concurrent_workers_never_overlap(self):
+        """BUG-022: two `git worktree add` calls at once can fail on each other's half-written entry."""
+        real_git, lock = workspace.git, threading.Lock()
+        running, overlaps = [0], []
+
+        def slow_worktree_git(workdir, *args, **kwargs):
+            if args[:1] != ('worktree',):
+                return real_git(workdir, *args, **kwargs)
+            with lock:
+                running[0] += 1
+                if running[0] > 1:
+                    overlaps.append(args[:2])
+            try:
+                # Widen the window so an unserialized pair of calls is certain to overlap.
+                time.sleep(0.05)
+                return real_git(workdir, *args, **kwargs)
+            finally:
+                with lock:
+                    running[0] -= 1
+
+        with patch.object(workspace, 'git', slow_worktree_git):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                copies = list(pool.map(self.new_copy, ['a', 'b', 'c', 'd']))
+            self.assertEqual(sorted(self.registered()), sorted(copies))
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda copy: workspace.remove_copy(self.root, copy), copies))
+        self.assertEqual(overlaps, [])
         self.assertEqual(self.registered(), [])
 
     def test_changes_since_reports_modified_added_deleted_renamed_and_untracked(self):

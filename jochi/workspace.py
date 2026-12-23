@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 
 from jochi import processes
 from jochi.workflow import Stop, has_wildcard, load_json, matches_any, writes_may_overlap
@@ -388,11 +389,18 @@ def inspect_upstream(workdir, step_id, ancestors):
     return finding, [], [f'Step {step_id} sent work back to {owner}: {flat(reason)}']
 
 
+# `git worktree add` and `remove` read every registered worktree's metadata and fail on another
+# call's half-written entry (`failed to read .git/worktrees/<name>/commondir`), so the concurrent
+# runner's workers take turns.
+_WORKTREE_LOCK = threading.Lock()
+
+
 def create_copy(root, base, run_id, step_id):
     """Add a detached git worktree of `base` under the system temp dir; return its path."""
     path = Path(tempfile.mkdtemp(prefix=f'jochi-{run_id}-{step_id}-'))
     try:
-        git(root, 'worktree', 'add', '--detach', str(path), base)
+        with _WORKTREE_LOCK:
+            git(root, 'worktree', 'add', '--detach', str(path), base)
     except BaseException:
         remove_copy(root, path)
         raise
@@ -401,7 +409,8 @@ def create_copy(root, base, run_id, step_id):
 
 def remove_copy(root, path):
     """Delete a working copy and its worktree registration; safe to call twice."""
-    git(root, 'worktree', 'remove', '--force', str(path), check=False)
+    with _WORKTREE_LOCK:
+        git(root, 'worktree', 'remove', '--force', str(path), check=False)
     if Path(path).exists():
         shutil.rmtree(path, ignore_errors=True)
 
