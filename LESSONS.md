@@ -122,7 +122,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-20, F-21, F-22 · Small gaps from the command-step tests and an agent switch
 
-**Status:** Fixed in F-20 to F-22 fix
+**Status:** Fixed in 41a2437
 
 | Issue | Fix | Reason |
 | --- | --- | --- |

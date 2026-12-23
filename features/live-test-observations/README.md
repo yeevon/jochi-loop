@@ -44,9 +44,9 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (2aef6da) | [D-07](../../LESSONS.md#d-07--checks-have-their-own-timeout) accepted (D-06 for the first part) | [STORY-061](stories/STORY-061.md), [STORY-060](stories/STORY-060.md), F-04 |
 | [F-18](F-18.md) | The runner leaves the repository on the run branch | Fixed (2a35f07) | [D-09](../../LESSONS.md#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) accepted | [STORY-063](stories/STORY-063.md), [STORY-060](stories/STORY-060.md) |
 | [F-19](F-19.md) | The undo in `--run-check` fails when `.git` is read-only | Fixed (5938e83) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04, F-15 |
-| [F-20](F-20.md) | A run of only command steps still needs a working agent | Fixed (F-20 to F-22 fix) | | F-07, F-08 |
-| [F-21](F-21.md) | The stop line says `step complete` when a run is stopped before its first pass | Fixed (F-20 to F-22 fix) | | [STORY-060](stories/STORY-060.md) |
-| [F-22](F-22.md) | The built-in agent list has no entry for agy, and its gemini entry no longer works | Fixed (F-20 to F-22 fix) | | F-19 |
+| [F-20](F-20.md) | A run of only command steps still needs a working agent | Fixed (41a2437) | | F-07, F-08 |
+| [F-21](F-21.md) | The stop line says `step complete` when a run is stopped before its first pass | Fixed (41a2437) | | [STORY-060](stories/STORY-060.md) |
+| [F-22](F-22.md) | The built-in agent list has no entry for agy, and its gemini entry no longer works | Fixed (41a2437) | | F-19 |
 
 ## Setup effort (from the trial)
 
