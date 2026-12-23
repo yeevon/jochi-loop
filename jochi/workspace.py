@@ -253,6 +253,67 @@ def inspect_blocker(workdir, step_id):
     return data, [], []
 
 
+UPSTREAM = 'upstream.json'
+
+
+def inspect_upstream(workdir, step_id, ancestors):
+    """Consume a root `upstream.json`; return (finding_or_None, findings, notices).
+
+    F-11: an agent sends work back to an ancestor step by naming it in `upstream.json`. The file
+    is always removed, so it is never committed. A valid report becomes a finding owned by that
+    ancestor with check `upstream`; an invalid one becomes an `upstream` finding on the active step.
+    """
+    if UPSTREAM not in changed_paths(workdir):
+        return None, [], []
+    path = Path(workdir) / UPSTREAM
+    try:
+        data = load_json(path) if path.is_file() else None
+    except (OSError, ValueError) as exc:
+        data = exc
+    revert_paths(workdir, [UPSTREAM])
+
+    def reject(problem):
+        finding = {
+            'owner': step_id,
+            'check': 'upstream',
+            'reason': (
+                f'Invalid {UPSTREAM} ({problem}); expected a JSON object with owner set to an earlier '
+                'step id, a non-empty reason, and a non-empty evidence list'
+            ),
+        }
+        return None, [finding], [f'Ignored invalid {UPSTREAM} from step {step_id}: {problem}']
+
+    if isinstance(data, Exception):
+        return reject(str(data))
+    if not isinstance(data, dict):
+        return reject('root must be a JSON object')
+    owner, reason, evidence = data.get('owner'), data.get('reason'), data.get('evidence')
+    if not isinstance(owner, str) or not owner.strip():
+        return reject("missing non-empty 'owner'")
+    owner = owner.strip()
+    if owner not in ancestors:
+        allowed = ', '.join(ancestors) or 'none'
+        return reject(f'owner {owner!r} is not an earlier step of {step_id!r} (allowed: {allowed})')
+    if not isinstance(reason, str) or not reason.strip():
+        return reject("missing non-empty 'reason'")
+    if (
+        not isinstance(evidence, list)
+        or not evidence
+        or not all(isinstance(item, str) and item.strip() for item in evidence)
+    ):
+        return reject("missing non-empty 'evidence' list of strings")
+    def flat(text):
+        # Agent-written text goes into the next prompt's findings list: one line, so it cannot add bullets.
+        return ' '.join(text.split())
+
+    finding = {
+        'owner': owner,
+        'check': 'upstream',
+        'reason': f"{flat(reason)} (reported by {step_id}; evidence: {'; '.join(flat(e) for e in evidence)})",
+    }
+    return finding, [], [f'Step {step_id} sent work back to {owner}: {flat(reason)}']
+
+
 def create_copy(root, base, run_id, step_id):
     """Add a detached git worktree of `base` under the system temp dir; return its path."""
     path = Path(tempfile.mkdtemp(prefix=f'jochi-{run_id}-{step_id}-'))

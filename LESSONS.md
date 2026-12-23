@@ -181,6 +181,16 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 | A `--repeat N` flag | Rejected for now | jochi sets the rule; the per-step limit is already the user's knob for cost. |
 | Cap retriggers per step | Superseded | The per-step limit from D-08 already caps them. |
 
+### F-11 · An agent cannot send work upstream
+
+**Status:** Fixed in [STORY-065](features/live-test-observations/stories/STORY-065.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| A root `upstream.json` that the runner turns into an `upstream` finding owned by an ancestor (D-11) | Chosen | Reuses the retrigger path, the owner rule and the repeat memory; nothing new for target repos to configure. |
+| Identify each report by its reason text | Rejected | Agents reword every session, so repeat detection would almost never fire and only the limit would end a disagreement. |
+| Leave it to checks (an adapter that reads the agent's notes) | Rejected | Each target would need its own rule, as the trial's adapter did for one defect. |
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -197,6 +207,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-08](#d-08--the-pass-limit-is-per-step-the-loop-is-the-highest-step-count) · The pass limit is per step; the loop is the highest step count | F-10 | Accepted |
 | [D-09](#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) · A run ends on its branch and says how to get back | F-18 | Accepted |
 | [D-10](#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat) · A failure that returns 3 times since the step last passed is a repeat | F-09 | Accepted |
+| [D-11](#d-11--agents-send-work-back-with-upstreamjson) · Agents send work back with upstream.json | F-11 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -354,4 +365,19 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 **Consequences:**
 - A reviewer that finds new problems under the same check names stops after 3 rounds; item-level identity (WATCH-004) is the fix if real runs show that.
 - With D-08, a non-converging loop is stopped by whichever comes first: the repeat or the per-step limit.
+
+### D-11 · Agents send work back with upstream.json
+
+**Status:** Accepted · **Issues:** [F-11](features/live-test-observations/F-11.md) · Based on D-03 and D-05
+
+**Context:** Only a check could name an earlier step as the owner of a finding. In run-002 and run-005 the agent saw the upstream defect but could only report it or stop the run with `blocked.json`.
+
+**Decision:**
+- An agent writes `upstream.json` naming one ancestor, a reason and evidence. The runner consumes it and records a finding owned by that ancestor with the fixed check name `upstream`, skipping the step's check for that pass.
+- Only ancestors are accepted, with the exact-name rules of D-05; anything else fails the reporting step.
+- The fixed check name gives every report to one ancestor the same failure id, so a second report in a row stops as `repeated`.
+
+**Consequences:**
+- An agent can trigger reruns of earlier steps; the repeat rules (D-10) and the per-step limit (D-08) bound what that costs.
+- The report is never committed; its content lives in the earlier step's findings, the pass message, and the progress log.
 

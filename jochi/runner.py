@@ -45,7 +45,7 @@ from jochi.workflow import (
 )
 
 RUNNER_PROTECTED = ('.jochi/**', '.jochi')
-COMMON_WRITES = ('blocked.json',)
+COMMON_WRITES = ('blocked.json', workspace.UPSTREAM)
 HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-modified')
 DEFAULT_LIMIT = 20
 DEFAULT_CHECK_TIMEOUT = 600
@@ -207,6 +207,8 @@ class Runner:
             'prompt_path': step['prompt'],
             'instructions': instructions,
             'writes': ', '.join(step['writes']),
+            'ancestors': ', '.join(f'`{a}`' for a in self.workflow['ancestors'][step['id']])
+            or 'none (this step has no earlier steps, so it cannot send work back)',
             'protected': ', '.join(self.protected_globs()),
             'findings': listed,
             'check': f"{shlex.quote(str(CLI))} --run-check {shlex.quote(step['check'])}",
@@ -431,11 +433,19 @@ class Runner:
         """Inspect the blocker, run the check, transition, and record; return the outcome."""
         state = self.state
         first_stop = state['stop_reason']
-        blocker = None
+        blocker = upstream = None
         if not halted:
             blocker, found, more = workspace.inspect_blocker(self.root, step_id)
             guard_findings = guard_findings + found
             notices = notices + more
+        # Consumed even when unused, so an upstream report is never committed.
+        report, found, more = workspace.inspect_upstream(self.root, step_id, self.workflow['ancestors'][step_id])
+        if not halted and not blocker:
+            upstream = report
+            guard_findings = guard_findings + found
+            notices = notices + more
+            if upstream and guard_findings:
+                notices.append(f'Ignored the upstream report from step {step_id}: its pass broke the path rules')
         for notice in notices:
             self.out(notice)
 
@@ -446,6 +456,11 @@ class Runner:
         elif blocker:
             state['stop_reason'] = 'blocked'
             outcome = log_failure = 'blocked'
+        elif upstream:
+            # The agent says its step cannot be judged until the ancestor is fixed, so its check is skipped.
+            outcome, log_failure, _ = state_store.apply_check_result(
+                state, self.workflow, step_id, guard_findings, [upstream]
+            )
         else:
             step = self.workflow['steps_by_id'][step_id]
             check_rc, check_findings = checks.run_check(

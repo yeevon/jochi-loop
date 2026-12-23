@@ -108,7 +108,7 @@ A run refuses to start on a dirty working tree and refuses to start while an unf
 
 - `parameters`: names you must supply with `--param`. `{name}` placeholders are substituted in `protected`, `writes`, `check`, and prompt files. Unknown placeholders are rejected before any pass runs.
 - `protected`: path globs the agent may never touch. `.jochi/**` is always protected.
-- `steps[].id`: unique step name. `prompt`: instructions file (relative to the repository root). `writes`: the only paths this step may change (plus a root `blocked.json`). `check`: a shell command run from the repository root after every pass.
+- `steps[].id`: unique step name. `prompt`: instructions file (relative to the repository root). `writes`: the only paths this step may change (plus a root `blocked.json` and `upstream.json`). `check`: a shell command run from the repository root after every pass.
 - `steps[].after` (optional): step IDs that must pass first. Omitting it everywhere gives a linear workflow in declared order. Steps run in topological order, ties broken by declaration order; one at a time by default, or concurrently with `--max-workers`. Cycles and unknown IDs are rejected.
 - Globs are segment-aware: `*` stays within one path segment, `**` crosses directories.
 
@@ -156,6 +156,14 @@ Every check and every agent session runs with `JOCHI_STEP` (the active step id) 
 ### Blockers
 
 When input is missing or a decision needs a human, the agent writes `blocked.json` at the repository root with non-empty `owner` and `reason` strings and a non-empty `evidence` list of strings. A valid blocker stops the run as `blocked`; remove the file and commit before `--resume`. An invalid blocker is reverted and reported as a `blocked` finding.
+
+### Sending work back
+
+When a step cannot be done correctly because an earlier step's output is wrong, the agent writes `upstream.json` at the repository root: `owner` is one of the active step's ancestors (the prompt lists them), with non-empty `reason` and `evidence` like a blocker. The runner removes the file, so it is never committed, skips the step's check for that pass, and treats the report as a finding owned by that ancestor with check `upstream`: the ancestor reruns with the reason and evidence in its prompt, and the steps after it reset ([Retriggering](#retriggering)). Owners follow the same exact-name rules as check owners. The runner prints `Step <id> sent work back to <owner>: <reason>`.
+
+- A report naming anything other than an ancestor, or a malformed file, is dropped and becomes an `upstream` finding on the active step, whose check then runs as usual.
+- A `blocked.json` written in the same pass wins, and a pass that broke the path rules has its report ignored.
+- Every report to the same ancestor has the same failure id, however it is worded, so a second report in a row from the same step stops the run as `repeated <id>`: the ancestor reran and the steps still disagree, which needs a person.
 
 ## `agents.json`
 
