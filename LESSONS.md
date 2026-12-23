@@ -162,7 +162,7 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 
 ### F-18 · The runner leaves the repository on the run branch
 
-**Status:** Fixed in [STORY-063](features/live-test-observations/stories/STORY-063.md)
+**Status:** Fixed in 2a35f07 ([STORY-063](features/live-test-observations/stories/STORY-063.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

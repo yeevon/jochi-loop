@@ -1,6 +1,6 @@
 # STORY-063 · A run ends on its branch and says how to get back
 
-**Implemented** · Origin: [F-18](../F-18.md) · Decision: [D-09](../../../LESSONS.md#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back)
+**Implemented** (2a35f07) · Origin: [F-18](../F-18.md) · Decision: [D-09](../../../LESSONS.md#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back)
 
 Work committed after a run no longer lands on the run branch by accident, and a new run never builds on an earlier run's branch.
 
