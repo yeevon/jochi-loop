@@ -20,6 +20,7 @@ Each feature must pass its automated suite and be proven on a real agent run bef
 | 06 | [Quick run with a task and a plain check command](06-quick-run/FEATURE.md) | 05 | Proposed |
 | 07 | [Layered settings and agent defaults](07-settings-agent-defaults/FEATURE.md) | 06 | Proposed |
 | 08 | [`jochi-loop init` starter workflows](08-init-scaffold/FEATURE.md) (optional) | 07 | Proposed |
+| 09 | [Public release and portfolio readiness](09-public-release/FEATURE.md) | 05 | Proposed |
 
 ## Guiding decisions
 
