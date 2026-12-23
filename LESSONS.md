@@ -122,7 +122,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-23, F-24, F-25 · Gaps from testing vars, and an opaque repeated stop
 
-**Status:** Fixed in F-23 to F-25 fix
+**Status:** Fixed in f14419e
 
 | Issue | Fix | Reason |
 | --- | --- | --- |
