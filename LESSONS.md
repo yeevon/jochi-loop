@@ -122,7 +122,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-02, F-03 · Derived parameters and per-step values
 
-**Status:** Fixed in F-02/F-03 fix
+**Status:** Fixed in 74041ea
 
 | Issue | Option | Verdict | Reason |
 | --- | --- | --- | --- |
