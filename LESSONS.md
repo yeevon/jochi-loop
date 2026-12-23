@@ -122,7 +122,7 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 
 ### F-05, F-06 · Checks untested before a run; shared write paths repeated
 
-**Status:** Fixed in F-05/F-06 fix
+**Status:** Fixed in 0703b24
 
 | Issue | Option | Verdict | Reason |
 | --- | --- | --- | --- |
