@@ -47,6 +47,9 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-20](F-20.md) | A run of only command steps still needs a working agent | Fixed (41a2437) | | F-07, F-08 |
 | [F-21](F-21.md) | The stop line says `step complete` when a run is stopped before its first pass | Fixed (41a2437) | | [STORY-060](stories/STORY-060.md) |
 | [F-22](F-22.md) | The built-in agent list has no entry for agy, and its gemini entry no longer works | Fixed (41a2437) | | F-19 |
+| [F-23](F-23.md) | A step var whose value contains a placeholder is never resolved | Confirmed | | F-03 |
+| [F-24](F-24.md) | A misspelled placeholder in a prompt file stays as literal text without a warning | Confirmed | | F-03 |
+| [F-25](F-25.md) | A `repeated` stop names only a hash, so a producer and reviewer disagreeing takes digging to see | Open | | F-09, F-11 |
 
 ## Setup effort (from the trial)
 
@@ -92,5 +95,9 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
 - **run-007 (real Codex, revision r20, review prompt excluding ID-to-claim mismatches, `--limit 6`, 33 minutes, 17 passes):** the furthest any jochi run has got. Stage 0 and stage 1 passed first try, and review-1 passed on its third attempt (pass 6), so stage 1 was approved by an independent review for the first time. Stage 2 then passed its own check on every attempt, while review-2 failed on all 5 attempts with different line-citation and knowledge-record findings. On the sixth stage-2 attempt the agent wrote a valid `blocked.json`: the reviewer asked for player-knowledge states that the target's record schema cannot represent, and the schema files are protected. The run stopped as `blocked` at stage 2, loop 6, 17 passes; stages 3 and 4 were not reached. The cause is again the target (a review demanding what the producer's schema cannot express). jochi-loop behaved correctly, including the blocker, the per-step limit and a clean tree. The sandbox problem in [F-19](F-19.md) showed up during review-1.
 
 **F-07, F-08, F-11 and F-18 gap fix tests (on main):** command steps, upstream reports and the resume hint behaved as designed (details in each issue file). Two small gaps were logged as [F-20](F-20.md) and [F-21](F-21.md). Switching agents when Codex neared its quota found [F-22](F-22.md).
+
+**F-02, F-03, F-05, F-06 and F-20 to F-22 fix tests (fresh export of `main` at 362a6b3, one two-pass claude run):** all behaved as designed: computed values (including one built from another, the refusals, the undone writes, and the value kept on resume), one prompt file serving two steps with their own vars, write groups and their refusals, `--dry-run --run-checks` (crash, downstream owner, timeout, writes undone, exit 1), a command-only run with no agent installed, `step none` on an early stop, and the `agy` entry. Two gaps were logged as [F-23](F-23.md) (a var value's placeholders are never resolved) and [F-24](F-24.md) (a misspelled prompt placeholder passes silently). Not covered: a computed value inside a prompt file (covered by the test suite), and the older fixes.
+
+**Second target repository (a small static site, local model, before the final `main` sync):** the run stopped `repeated` when the review step sent the same false findings back twice and the build step's retriggered pass changed nothing. Logged as [F-25](F-25.md) (the stop names only a hash); the other defects were in the target's checks and prompts.
 
 Comparison with Ralph on day 1, as of run-003: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run had passed a stage review. Pass counts were not comparable because jochi counted each review as a pass (F-10). Since then, run-007 passed review-1 and reached stage 2, and the loop count from the F-10 fix makes pass counts comparable.
