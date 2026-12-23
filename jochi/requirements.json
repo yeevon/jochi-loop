@@ -13,6 +13,7 @@
     "tests.test_checks",
     "tests.test_state",
     "tests.test_stop",
-    "tests.test_upstream"
+    "tests.test_upstream",
+    "tests.test_command_steps"
   ]
 }

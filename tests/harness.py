@@ -276,6 +276,8 @@ class RepoHarness:
         (self.root / 'checks').mkdir(parents=True)
         for step in wf_data['steps']:
             sid = step['id']
+            if 'prompt' not in step:
+                continue  # a command step (F-07/F-08) has no prompt file
             text = TWO_STEP_PROMPTS.get(sid) or (
                 f'Complete {sid}: write out/{{topic}}/{DIAMOND_TARGETS.get(sid, sid + ".json")} with ok=true.\n'
             )

@@ -50,6 +50,7 @@ HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-m
 DEFAULT_LIMIT = 20
 DEFAULT_CHECK_TIMEOUT = 600
 RUN_BRANCH_PREFIX = 'jochi/'
+COMMAND_AGENT = 'command'  # recorded as the agent of a command step's passes
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 CLI = Path(__file__).resolve().parents[1] / 'tools' / 'jochi-loop'
 
@@ -294,7 +295,7 @@ class Runner:
     def log(self, step_id, passes, exit_code, failure, base):
         progress = self.root / PROGRESS
         progress.parent.mkdir(parents=True, exist_ok=True)
-        agent = self.state.get('agent') or self.agent_name
+        agent = self.pass_agent(step_id)
         line = (
             f"- {datetime.now(timezone.utc).isoformat(timespec='seconds')} · {self.state['run_id']}"
             f" · agent {agent}"
@@ -309,6 +310,21 @@ class Runner:
         path = self.root / RUNS / self.state['run_id'] / f'pass-{passes:02d}.md'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(message or 'No final message.\n', encoding='utf-8')
+
+    def pass_agent(self, step_id):
+        if self.workflow['steps_by_id'][step_id]['run'] is not None:
+            return COMMAND_AGENT
+        return self.state.get('agent') or self.agent_name
+
+    def run_command(self, step_id, workdir=None):
+        """Run a command step's `run` the way a check runs; return (message, findings)."""
+        step = self.workflow['steps_by_id'][step_id]
+        exit_code, findings = checks.run_check(
+            workdir or self.root, {**step, 'check': step['run']}, timeout=self.check_timeout,
+            step_ids=self.workflow['steps_by_id'], ancestors=self.workflow['ancestors'][step_id],
+            should_stop=self.stop_requested,
+        )
+        return f"Ran command: {step['run']}\nExit code: {exit_code}\n", findings
 
     def pass_prompt(self, step_id):
         step_state = self.state['steps'][step_id]
@@ -339,24 +355,31 @@ class Runner:
         step = self.workflow['steps_by_id'][step_id]
         self.state['step_id'] = step_id
         self.state['passes'] = passes
-        message, timed_out = self.invoke(step_id, self.pass_prompt(step_id))
-        if timed_out:
-            self.out(f'Pass {passes} ({step_id}) timed out after {self.timeout}s')
+        command_findings = None
+        if step['run'] is not None:
+            message, command_findings = self.run_command(step_id)
+        else:
+            message, timed_out = self.invoke(step_id, self.pass_prompt(step_id))
+            if timed_out:
+                self.out(f'Pass {passes} ({step_id}) timed out after {self.timeout}s')
         halted, guard_findings, notices = workspace.enforce_paths(
             self.root, step_id, self.writable_globs(step), self.protected_globs()
         )
-        self.finish_pass(step_id, passes, base, message, halted, guard_findings, notices)
+        self.finish_pass(step_id, passes, base, message, halted, guard_findings, notices, command_findings)
 
     def concurrent_batch(self, members, base):
         """Run the members in isolated copies at once, then apply their results in canonical order."""
         state = self.state
-        prompts = {step_id: self.pass_prompt(step_id) for step_id, _ in members}
+        prompts = {
+            step_id: self.pass_prompt(step_id) for step_id, _ in members
+            if self.workflow['steps_by_id'][step_id]['run'] is None
+        }
         created = []
         try:
             results = self.dispatch(members, base, prompts, created)
             discard = self.refuse_main_tree_edits(base)
             for step_id, passes in members:
-                message, timed_out, copy = results[step_id]
+                message, timed_out, copy, command_findings = results[step_id]
                 if discard:
                     self.record_unapplied(step_id, passes, base, message, 'discarded')
                 elif step_id not in state_store.ready_steps(state, self.workflow):
@@ -369,7 +392,9 @@ class Runner:
                     halted, guard_findings, notices = workspace.enforce_copy_paths(
                         copy, self.root, base, step_id, self.writable_globs(step), self.protected_globs()
                     )
-                    outcome = self.finish_pass(step_id, passes, base, message, halted, guard_findings, notices)
+                    outcome = self.finish_pass(
+                        step_id, passes, base, message, halted, guard_findings, notices, command_findings
+                    )
                     discard = outcome in HALTING_OUTCOMES
         finally:
             for copy in created:
@@ -412,7 +437,9 @@ class Runner:
         return True
 
     def dispatch(self, members, base, prompts, created):
-        """Run every member's agent session on a thread pool; return {step_id: (message, timed_out, copy)}.
+        """Run every member's session or command on a thread pool.
+
+        Returns {step_id: (message, timed_out, copy, command_findings)}; command_findings is None for agent steps.
 
         Workers only create a copy, invoke the agent, and return: they never touch run state,
         `.jochi/`, the main tree, or `self.out`.
@@ -422,15 +449,22 @@ class Runner:
         def work(step_id):
             copy = workspace.create_copy(self.root, base, run_id, step_id)
             created.append(copy)
+            if step_id not in prompts:
+                message, command_findings = self.run_command(step_id, workdir=copy)
+                return message, False, copy, command_findings
             message, timed_out = self.invoke(step_id, prompts[step_id], workdir=copy)
-            return message, timed_out, copy
+            return message, timed_out, copy, None
 
         with ThreadPoolExecutor(max_workers=len(members)) as pool:
             futures = [(step_id, pool.submit(work, step_id)) for step_id, _ in members]
             return {step_id: future.result() for step_id, future in futures}
 
-    def finish_pass(self, step_id, passes, base, message, halted, guard_findings, notices):
-        """Inspect the blocker, run the check, transition, and record; return the outcome."""
+    def finish_pass(self, step_id, passes, base, message, halted, guard_findings, notices, command_findings=None):
+        """Inspect the blocker, run the check, transition, and record; return the outcome.
+
+        `command_findings` is a command step's result: findings from a failed command are the pass's
+        result and its `check` is skipped; after a clean command the optional `check` runs.
+        """
         state = self.state
         first_stop = state['stop_reason']
         blocker = upstream = None
@@ -461,6 +495,12 @@ class Runner:
             outcome, log_failure, _ = state_store.apply_check_result(
                 state, self.workflow, step_id, guard_findings, [upstream]
             )
+        elif command_findings or self.workflow['steps_by_id'][step_id]['check'] is None:
+            outcome, log_failure, notice = state_store.apply_check_result(
+                state, self.workflow, step_id, guard_findings, command_findings or []
+            )
+            if notice:
+                self.out(notice)
         else:
             step = self.workflow['steps_by_id'][step_id]
             check_rc, check_findings = checks.run_check(
@@ -493,7 +533,7 @@ class Runner:
         state['passes'] = passes
         state['steps'][step_id]['attempt_history'].append({
             'pass': passes,
-            'agent': self.agent_name,
+            'agent': self.pass_agent(step_id),
             'exit_code': exit_code,
             'outcome': outcome,
         })
@@ -755,9 +795,12 @@ class Runner:
                 lines.append(f'Step {idx + 1}: {sid}')
             after_str = ', '.join(step['after']) if step['after'] else 'none'
             lines.append(f'  after: {after_str}')
-            lines.append(f"  prompt: {step['prompt']}")
+            if step['run'] is not None:
+                lines.append(f"  run: {step['run']}")
+            else:
+                lines.append(f"  prompt: {step['prompt']}")
             lines.append('  writes: ' + ', '.join(step['writes']))
-            lines.append(f"  check: {step['check']}")
+            lines.append(f"  check: {step['check'] or 'none'}")
         return '\n'.join(lines)
 
 

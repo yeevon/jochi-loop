@@ -165,8 +165,16 @@ def load_workflow(root, spec='workflow.json'):
                 f"Step {step_id!r} cannot specify 'agent'; select one agent per run via --agent or agents.json"
             )
 
-        prompt = _require_non_empty_str(raw_step.get('prompt'), f"Step {step_id!r} 'prompt'")
-        substitute(prompt, parameters, None, context=f"step {step_id!r} 'prompt'")
+        # F-07/F-08: an agent step has a `prompt`; a command step has a `run` command and no agent session.
+        if ('prompt' in raw_step) == ('run' in raw_step):
+            raise Stop(f"Step {step_id!r} needs exactly one of 'prompt' (an agent step) or 'run' (a command step)")
+        prompt = run = None
+        if 'prompt' in raw_step:
+            prompt = _require_non_empty_str(raw_step['prompt'], f"Step {step_id!r} 'prompt'")
+            substitute(prompt, parameters, None, context=f"step {step_id!r} 'prompt'")
+        else:
+            run = _require_non_empty_str(raw_step['run'], f"Step {step_id!r} 'run'")
+            substitute(run, parameters, None, context=f"step {step_id!r} 'run'")
 
         raw_writes = raw_step.get('writes')
         if not isinstance(raw_writes, list) or not raw_writes:
@@ -177,8 +185,10 @@ def load_workflow(root, spec='workflow.json'):
             substitute(glob, parameters, None, context=f"step {step_id!r} 'writes[{w_idx}]'")
             writes.append(glob)
 
-        check = _require_non_empty_str(raw_step.get('check'), f"Step {step_id!r} 'check'")
-        substitute(check, parameters, None, context=f"step {step_id!r} 'check'")
+        check = None  # optional for a command step, whose own exit code and findings already judge it
+        if prompt is not None or 'check' in raw_step:
+            check = _require_non_empty_str(raw_step.get('check'), f"Step {step_id!r} 'check'")
+            substitute(check, parameters, None, context=f"step {step_id!r} 'check'")
 
         if 'after' in raw_step:
             raw_after = raw_step['after']
@@ -196,7 +206,7 @@ def load_workflow(root, spec='workflow.json'):
             after.append(dep_id)
 
         step = dict(raw_step)
-        step.update(id=step_id, prompt=prompt, writes=writes, check=check, after=after)
+        step.update(id=step_id, prompt=prompt, run=run, writes=writes, check=check, after=after)
         steps.append(step)
 
     graph = _build_dependency_graph(steps)
@@ -293,17 +303,22 @@ def resolve_workflow(root, workflow, params):
     resolved_steps = []
     for step in workflow['steps']:
         step_id = step['id']
-        prompt_rel = substitute(step['prompt'], declared, ordered_params, context=f"step {step_id!r} 'prompt'")
-        prompt_file = root_path / prompt_rel
-        if not prompt_file.is_file():
-            raise Stop(f'Missing prompt file for step {step_id!r}: {prompt_rel}')
+        prompt_rel = run = None
+        if step['prompt'] is not None:
+            prompt_rel = substitute(step['prompt'], declared, ordered_params, context=f"step {step_id!r} 'prompt'")
+            if not (root_path / prompt_rel).is_file():
+                raise Stop(f'Missing prompt file for step {step_id!r}: {prompt_rel}')
+        else:
+            run = substitute(step['run'], declared, ordered_params, context=f"step {step_id!r} 'run'")
         writes = [
             substitute(glob, declared, ordered_params, context=f"step {step_id!r} 'writes[{idx}]'")
             for idx, glob in enumerate(step['writes'])
         ]
-        check = substitute(step['check'], declared, ordered_params, context=f"step {step_id!r} 'check'")
+        check = None
+        if step['check'] is not None:
+            check = substitute(step['check'], declared, ordered_params, context=f"step {step_id!r} 'check'")
         resolved = dict(step)
-        resolved.update(prompt=prompt_rel, writes=writes, check=check, after=list(step['after']))
+        resolved.update(prompt=prompt_rel, run=run, writes=writes, check=check, after=list(step['after']))
         resolved_steps.append(resolved)
 
     return {

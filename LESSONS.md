@@ -191,6 +191,16 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 | Identify each report by its reason text | Rejected | Agents reword every session, so repeat detection would almost never fire and only the limit would end a disagreement. |
 | Leave it to checks (an adapter that reads the agent's notes) | Rejected | Each target would need its own rule, as the trial's adapter did for one defect. |
 
+### F-07 and F-08 · No run-start hook; no step without an agent
+
+**Status:** Fixed in [STORY-066](features/live-test-observations/stories/STORY-066.md)
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| A command step (`run` instead of `prompt`) that runs like a check and is a normal step otherwise (D-12) | Chosen | One feature covers both: as the first step it is the run-start hook, between stages it replaces check side effects. Retriggers, limits, repeat rules and commits need nothing new. |
+| A top-level `setup` command run once per run | Rejected | Covers F-07 only, and needs its own rules for resume, failure and commits. |
+| Keep doing it inside checks | Rejected | Mixes judging with doing, and it is what forced the trial's adapter. |
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -208,6 +218,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-09](#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) · A run ends on its branch and says how to get back | F-18 | Accepted |
 | [D-10](#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat) · A failure that returns 3 times since the step last passed is a repeat | F-09 | Accepted |
 | [D-11](#d-11--agents-send-work-back-with-upstreamjson) · Agents send work back with upstream.json | F-11 | Accepted |
+| [D-12](#d-12--command-steps-run-a-command-instead-of-an-agent) · Command steps run a command instead of an agent | F-07, F-08 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -380,4 +391,19 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 **Consequences:**
 - An agent can trigger reruns of earlier steps; the repeat rules (D-10) and the per-step limit (D-08) bound what that costs.
 - The report is never committed; its content lives in the earlier step's findings, the pass message, and the progress log.
+
+### D-12 · Command steps run a command instead of an agent
+
+**Status:** Accepted · **Issues:** [F-07](features/live-test-observations/F-07.md), [F-08](features/live-test-observations/F-08.md) · Related: D-04
+
+**Context:** Every step started an agent session. Work that needs no agent, such as preparing a folder before stage 0 or sealing a baseline between stages, had to run as a side effect of a check, which is why the trial needed an adapter and why the first real pass was lost (F-07).
+
+**Decision:**
+- A step has either `prompt` or `run`. A `run` command executes the way a check does and is judged by its exit code and the findings contract; its `check` is optional.
+- Everything else is the same as for an agent step: `writes`, protected paths, one commit per pass, retriggers, the per-step limit, and the repeat rules.
+
+**Consequences:**
+- A run-start hook is simply a first command step; no separate setup phase exists.
+- A command that fails on its own is retried once before the run stops as `repeated`, since nothing changes between identical runs; a flaky command gets one more chance.
+- Checks can go back to only judging; D-04 still lets them write for the cases that need it.
 

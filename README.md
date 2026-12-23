@@ -106,11 +106,21 @@ A run refuses to start on a dirty working tree and refuses to start while an unf
 }
 ```
 
-- `parameters`: names you must supply with `--param`. `{name}` placeholders are substituted in `protected`, `writes`, `check`, and prompt files. Unknown placeholders are rejected before any pass runs.
+- `parameters`: names you must supply with `--param`. `{name}` placeholders are substituted in `protected`, `writes`, `check`, `run`, and prompt files. Unknown placeholders are rejected before any pass runs.
 - `protected`: path globs the agent may never touch. `.jochi/**` is always protected.
 - `steps[].id`: unique step name. `prompt`: instructions file (relative to the repository root). `writes`: the only paths this step may change (plus a root `blocked.json` and `upstream.json`). `check`: a shell command run from the repository root after every pass.
+- `steps[].run` (instead of `prompt`): makes a [command step](#command-steps), which runs this shell command instead of an agent session. Its `check` is optional.
 - `steps[].after` (optional): step IDs that must pass first. Omitting it everywhere gives a linear workflow in declared order. Steps run in topological order, ties broken by declaration order; one at a time by default, or concurrently with `--max-workers`. Cycles and unknown IDs are rejected.
 - Globs are segment-aware: `*` stays within one path segment, `**` crosses directories.
+
+### Command steps
+
+A step with `run` instead of `prompt` runs that shell command and starts no agent session. Use one for setup the other steps need before the first agent starts (make it the first step, with the others `after` it), or for a mechanical step between stages, such as sealing a baseline, instead of hiding it in a check.
+
+- The command runs like a check: from the repository root, with `JOCHI_STEP` and `JOCHI_ANCESTORS`, bounded by `--check-timeout`, stopped with the run. Exit `0` passes; a non-zero exit is judged by its stdout in the [findings format](#check-commands-and-the-findings-contract), so a command can send work back to an earlier step by naming it as the owner.
+- Its file changes follow the same rules as an agent's: only `writes`, protected paths halt the run, and each pass is one commit. Write files, not empty folders: git does not keep empty folders, and isolated working copies would not have them.
+- A `check`, when given, runs after a clean command. A command that fails on its own runs once more and then stops as `repeated`; fix the cause and `--resume`.
+- Its passes count toward the per-step limit and are recorded with the agent name `command`. A run of only command steps needs no agent.
 
 ### Enforcement after every pass
 
