@@ -120,6 +120,16 @@ Remaining risk: a case mismatch (`Stage-0` for `stage-0`) is still a label on th
 | Refuse to run on a dirty tree | Rejected | The runner already does. The bug happens mid-pass, when the tree is dirty by design. |
 | Ask target repos to avoid unusual file names, or set `core.quotepath=false` | Rejected | A rule for authors (L-04), and `core.quotepath=false` still quotes names with quotes, backslashes or control characters. |
 
+### F-20, F-21, F-22 · Small gaps from the command-step tests and an agent switch
+
+**Status:** Fixed in F-20 to F-22 fix
+
+| Issue | Fix | Reason |
+| --- | --- | --- |
+| F-20: only command steps still needed an agent | Check the agent's executable only when a step is an agent step | Matches what the README promised; correcting the wording instead would leave a needless requirement. |
+| F-21: `step complete` after a stop before any pass | Print `step none` | No step was complete; the tree and state were already right. |
+| F-22: no `agy`, broken `gemini` | Add `agy` with the command the trial proved; remove `gemini` | A bundled entry that refuses to work misleads more than a missing one; repositories can still define it. |
+
 ### F-19 · The undo in `--run-check` fails when `.git` is read-only
 
 **Status:** Fixed in 5938e83

@@ -27,7 +27,10 @@ class AgentsConfigTests(unittest.TestCase):
             cfg = jochi_agents.load_agents(tmp)
             self.assertEqual(cfg['path'], jochi_agents.BUNDLED_AGENTS)
             self.assertEqual(cfg['default_agent'], 'codex')
-            self.assertTrue({'codex', 'claude', 'gemini'}.issubset(cfg['agents'].keys()))
+            self.assertTrue({'codex', 'claude', 'agy'}.issubset(cfg['agents'].keys()))
+            # F-22: the gemini CLI refuses personal accounts; agy replaces it and takes the prompt as -p's value.
+            self.assertNotIn('gemini', cfg['agents'])
+            self.assertEqual(cfg['agents']['agy']['command'][:3], ['agy', '-p', '{prompt}'])
             for entry in cfg['agents'].values():
                 self.assertTrue(entry['command'])
                 self.assertEqual(entry['cwd'], '{workdir}')
@@ -315,7 +318,7 @@ class SkillAndRunnerNeutralityTests(unittest.TestCase):
         lowered = raw.lower()
         forbidden_patterns = (
             r'goblin', r'\bdays?\b', r'\bstages?\b', r'\broles?\b', r'\bevaluation/', r'\baudit/',
-            r'\brevision\b', r'\.agents', r'\bpreflight\b', r'\bcodex\b', r'\bclaude\b', r'\bgemini\b',
+            r'\brevision\b', r'\.agents', r'\bpreflight\b', r'\bcodex\b', r'\bclaude\b', r'\bgemini\b', r'\bagy\b',
         )
         for pattern in forbidden_patterns:
             self.assertIsNone(re.search(pattern, lowered), f'Forbidden reference {pattern!r} found in SKILL.md')

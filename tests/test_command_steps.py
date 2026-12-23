@@ -186,6 +186,31 @@ class CommandStepRunTests(unittest.TestCase):
             state = h.run(limit=1, check_timeout=1)
             self.assertEqual(state['steps']['seal']['findings'][0]['check'], 'timeout')
 
+    def test_a_run_of_only_command_steps_needs_no_installed_agent(self):
+        # F-20: the agent's executable is checked only when some step starts an agent.
+        only_commands = {
+            'parameters': ['item'], 'protected': two_step_workflow()['protected'],
+            'steps': [{'id': 'setup', 'run': SETUP, 'writes': ['out/{item}/manifest.json']}],
+        }
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as cfg_dir:
+            missing = os.path.join(cfg_dir, 'agents.json')
+            with open(missing, 'w', encoding='utf-8') as stream:
+                json.dump({'agents': {'ghost': {'command': ['jochi-no-such-agent']}}, 'default_agent': 'ghost'}, stream)
+            h = with_tools(RepoHarness(tmp, workflow=only_commands))
+            self.assertIn('Step 1: setup', h.dry_run(agents=missing))
+            state = h.run(limit=5, agents=missing, max_workers=2)
+            self.assertEqual(state['stop_reason'], 'complete')
+
+            h.git('switch', '-q', *state['start_ref'])
+            mixed = setup_then_chain()
+            h.root.joinpath('workflow.json').write_text(json.dumps(mixed), encoding='utf-8')
+            for name in ('step1', 'step2'):
+                h.root.joinpath(f'prompts/{name}.md').write_text(f'Do {name}.\n', encoding='utf-8')
+            h.git('add', '-A')
+            h.git('commit', '-qm', 'add agent steps')
+            with self.assertRaisesRegex(jochi.Stop, "Agent 'ghost' executable"):
+                h.run(limit=5, agents=missing)
+
     def test_a_run_of_only_command_steps_needs_no_agent_call(self):
         workflow = {
             'parameters': ['item'], 'protected': two_step_workflow()['protected'],

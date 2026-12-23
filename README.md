@@ -191,7 +191,7 @@ When a step cannot be done correctly because an earlier step's output is wrong, 
 
 Resolution order: `--agents PATH`, then `<repo>/agents.json`, then the bundled `jochi/agents.json`.
 
-The bundled agents are `codex`, `claude`, and `gemini`; the default is `codex`.
+The bundled agents are `codex`, `claude`, and `agy`; the default is `codex`. Some agent sandboxes make `.git` read-only; runs work with that (`--run-check` undoes a check's writes without writing to `.git`). The agent's executable is checked only when the workflow has an agent step.
 
 Each agent has a non-empty `command` list (executable first) and an optional `cwd` (default `{workdir}`). Placeholders: `{workdir}` (the repository root, or the step's working copy when `--max-workers` is above 1), `{prompt}` (prompt text as an argument), `{prompt_file}` (a temporary file holding the prompt), `{message_file}` (a temporary file the agent may write its final message to). When neither `{prompt}` nor `{prompt_file}` is used, the prompt is sent on stdin. The final message (from `{message_file}`, else stdout, else stderr) is kept for the record only. The agent's exit code does not decide anything.
 

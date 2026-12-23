@@ -125,8 +125,11 @@ class Runner:
         resolved = resolve_workflow(self.root, raw_wf, params)
         return wf_ref, resolved
 
-    def _prepare_agent(self, previous=None):
-        """Load agents configuration, select the active agent, and verify its executable."""
+    def _prepare_agent(self, resolved, previous=None):
+        """Load agents configuration, select the active agent, and verify its executable.
+
+        F-20: a workflow of only command steps starts no agent, so its executable is not required.
+        """
         cfg = load_agents(self.root, self.agents_arg)
         if self.agent_arg is not None:
             if not isinstance(self.agent_arg, str) or not self.agent_arg.strip():
@@ -146,7 +149,8 @@ class Runner:
             raise Stop(f'Unknown agent {agent_name!r} (available: {available})')
 
         entry = cfg['agents'][agent_name]
-        validate_agent_executable(self.root, agent_name, entry)
+        if uses_agent(resolved):
+            validate_agent_executable(self.root, agent_name, entry)
         return cfg, agent_name, entry
 
     def _check_concurrency(self, resolved):
@@ -154,11 +158,12 @@ class Runner:
             refuse_overlapping_writes(resolved, exempt=COMMON_WRITES)
             workspace.refuse_ignored_outputs(self.root, resolved['steps'])
 
-    def _require_tracked_agent_executable(self, agent_name, entry):
+    def _require_tracked_agent_executable(self, resolved, agent_name, entry):
         """Refuse an agent executable under `{workdir}` that a fresh working copy would not contain."""
         command_name = entry['command'][0]
         if (
             self.max_workers == 1
+            or not uses_agent(resolved)
             or '/' not in command_name
             or (Path(command_name).is_absolute() and '{workdir}' not in command_name)
         ):
@@ -621,7 +626,7 @@ class Runner:
         wf_ref, resolved = self._prepare_config(previous)
         state_store.validate_steps_state(previous, resolved)
         state_store.refuse_blocked_resume(self.root, previous)
-        agents_cfg, agent_name, agent_entry = self._prepare_agent(previous)
+        agents_cfg, agent_name, agent_entry = self._prepare_agent(resolved, previous)
         return wf_ref, resolved, agents_cfg, agent_name, agent_entry
 
     def _no_run_to_resume(self):
@@ -670,7 +675,7 @@ class Runner:
                     f"{state_store.step_passes(previous, at_limit[0])} passes (limit {self.limit})"
                 )
             self._check_concurrency(resolved)
-            self._require_tracked_agent_executable(agent_name, agent_entry)
+            self._require_tracked_agent_executable(resolved, agent_name, agent_entry)
             workspace.git(self.root, 'switch', '-q', previous['branch'])
             # Re-check after the switch: the run branch may hold a blocker this branch lacks.
             state_store.refuse_blocked_resume(self.root, previous)
@@ -700,9 +705,9 @@ class Runner:
             )
 
         self.workflow_ref, self.workflow = self._prepare_config(None)
-        self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(None)
+        self.agents_config, self.agent_name, self.agent_entry = self._prepare_agent(self.workflow)
         self._check_concurrency(self.workflow)
-        self._require_tracked_agent_executable(self.agent_name, self.agent_entry)
+        self._require_tracked_agent_executable(self.workflow, self.agent_name, self.agent_entry)
         run_id = workspace.next_run_id(self.root, RUNS)
         branch = f'{RUN_BRANCH_PREFIX}{run_id}'
         workspace.git(self.root, 'switch', '-q', '-c', branch)
@@ -724,7 +729,8 @@ class Runner:
                     self.one_pass()
                 except processes.Cancelled:
                     self.cancel_pass()
-        step_label = self.state['step_id'] or 'complete'
+        # F-21: no step is current when the run completed, or when it stopped before recording a pass.
+        step_label = self.state['step_id'] or ('complete' if self.state['stop_reason'] == 'complete' else 'none')
         at_limit = (
             state_store.steps_at_limit(self.state, self.workflow, self.limit)
             if self.state['stop_reason'] == 'limit' else []
@@ -761,7 +767,7 @@ class Runner:
             branch = previous['branch']
         else:
             wf_ref, resolved = self._prepare_config(None)
-            agents_cfg, agent_name, agent_entry = self._prepare_agent(None)
+            agents_cfg, agent_name, agent_entry = self._prepare_agent(resolved)
             run_id = workspace.next_run_id(self.root, RUNS)
             branch = f'{RUN_BRANCH_PREFIX}{run_id}'
 
@@ -771,7 +777,7 @@ class Runner:
         self.agent_name = agent_name
         self.agent_entry = agent_entry
         self._check_concurrency(resolved)
-        self._require_tracked_agent_executable(agent_name, agent_entry)
+        self._require_tracked_agent_executable(resolved, agent_name, agent_entry)
         cmd_template = self._format_command_template(agent_entry)
         lines = [
             f'Run {run_id} · branch {branch} · workflow {wf_ref}',
@@ -802,6 +808,11 @@ class Runner:
             lines.append('  writes: ' + ', '.join(step['writes']))
             lines.append(f"  check: {step['check'] or 'none'}")
         return '\n'.join(lines)
+
+
+def uses_agent(resolved):
+    """Whether any step is an agent step, as opposed to a command step."""
+    return any(step['prompt'] is not None for step in resolved['steps'])
 
 
 def check_timeout_from_env():

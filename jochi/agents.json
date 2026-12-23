@@ -25,13 +25,13 @@
       ],
       "cwd": "{workdir}"
     },
-    "gemini": {
+    "agy": {
       "command": [
-        "gemini",
+        "agy",
         "-p",
         "{prompt}",
-        "-y",
-        "-o",
+        "--dangerously-skip-permissions",
+        "--output-format",
         "text"
       ],
       "cwd": "{workdir}"

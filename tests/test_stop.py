@@ -85,7 +85,8 @@ class StopRequestTests(StopCase):
             out = []
             state = self.run_direct(h, limit=5, out=out.append)
             self.assertEqual((state['stop_reason'], state['passes']), ('stopped', 0))
-            self.assertTrue(out[-1].startswith('Stopped: stopped'), out)
+            # F-21: no step is complete, and none was recorded.
+            self.assertEqual(out[-1], f"Stopped: stopped · {state['run_id']} · step none · loop 0 · 0 passes")
 
     def test_a_detached_start_is_restored_when_the_first_pass_is_stopped(self):
         with tempfile.TemporaryDirectory() as tmp:

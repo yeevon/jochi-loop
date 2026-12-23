@@ -44,6 +44,9 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-17](F-17.md) | `--timeout` does not bound `--run-check` | Fixed (2aef6da) | [D-07](../../LESSONS.md#d-07--checks-have-their-own-timeout) accepted (D-06 for the first part) | [STORY-061](stories/STORY-061.md), [STORY-060](stories/STORY-060.md), F-04 |
 | [F-18](F-18.md) | The runner leaves the repository on the run branch | Fixed (2a35f07) | [D-09](../../LESSONS.md#d-09--a-run-ends-on-its-branch-and-says-how-to-get-back) accepted | [STORY-063](stories/STORY-063.md), [STORY-060](stories/STORY-060.md) |
 | [F-19](F-19.md) | The undo in `--run-check` fails when `.git` is read-only | Fixed (5938e83) | follow-up to [D-04](../../LESSONS.md#d-04--checks-may-write-only-the-runners-check-run-counts) | F-04, F-15 |
+| [F-20](F-20.md) | A run of only command steps still needs a working agent | Fixed (F-20 to F-22 fix) | | F-07, F-08 |
+| [F-21](F-21.md) | The stop line says `step complete` when a run is stopped before its first pass | Fixed (F-20 to F-22 fix) | | [STORY-060](stories/STORY-060.md) |
+| [F-22](F-22.md) | The built-in agent list has no entry for agy, and its gemini entry no longer works | Fixed (F-20 to F-22 fix) | | F-19 |
 
 ## Setup effort (from the trial)
 
@@ -87,5 +90,7 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
 
 - **run-006 (real Codex, revision r19, plan ID rule, `--limit 6`, 11 minutes, 7 passes):** stage 0 and stage 1 passed on their first attempts. Review-1 failed three times, with the second and third failures identical, so the run stopped as `repeated` before using the limit. The reviewer, who reads the plan, reported records whose IDs carry different claims from the ones the plan assigns to them; the producer never sees the plan, so it cannot fix that. A target design contradiction, not a jochi-loop fault; the review prompt now excludes it.
 - **run-007 (real Codex, revision r20, review prompt excluding ID-to-claim mismatches, `--limit 6`, 33 minutes, 17 passes):** the furthest any jochi run has got. Stage 0 and stage 1 passed first try, and review-1 passed on its third attempt (pass 6), so stage 1 was approved by an independent review for the first time. Stage 2 then passed its own check on every attempt, while review-2 failed on all 5 attempts with different line-citation and knowledge-record findings. On the sixth stage-2 attempt the agent wrote a valid `blocked.json`: the reviewer asked for player-knowledge states that the target's record schema cannot represent, and the schema files are protected. The run stopped as `blocked` at stage 2, loop 6, 17 passes; stages 3 and 4 were not reached. The cause is again the target (a review demanding what the producer's schema cannot express). jochi-loop behaved correctly, including the blocker, the per-step limit and a clean tree. The sandbox problem in [F-19](F-19.md) showed up during review-1.
+
+**F-07, F-08, F-11 and F-18 gap fix tests (on main):** command steps, upstream reports and the resume hint behaved as designed (details in each issue file). Two small gaps were logged as [F-20](F-20.md) and [F-21](F-21.md). Switching agents when Codex neared its quota found [F-22](F-22.md).
 
 Comparison with Ralph on day 1: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run has passed a stage review yet. Pass counts are not comparable because jochi counts each review as a pass (F-10).
