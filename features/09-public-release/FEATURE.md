@@ -11,9 +11,9 @@ The README is an accurate reference manual but a weak front page: the first scre
 ## Scope
 
 - **Repository hygiene (decisions first):**
-  - Add a `LICENSE` file. *Open: which license (MIT or Apache-2.0 are the usual choices).*
+  - Add a `LICENSE` file. *Decided: MIT.*
   - Remove the friction log's Google Doc ID from `features/live-test-observations/README.md`; keep the note that the doc was intake only.
-  - Decide what to do with the trial's target repository name (in about 23 files) and `design/story-pipeline-design.md`, that project's design doc: keep as real history, make generic ("a 9-step content pipeline"), or remove the design doc. *Open: owner's choice.* Git history keeps the old text either way unless rewritten, which is out of scope.
+  - Decide what to do with the trial's target repository name (in about 23 files) and `design/story-pipeline-design.md`, that project's design doc: keep as real history, make generic ("a 9-step content pipeline"), or remove the design doc. *Decided: keep as real history.* Git history keeps the old text either way unless rewritten, which is out of scope.
 - **Zero-cost demo:** `examples/demo/` with a scripted stand-in agent (like the test harness's stub) in its own `agents.json`, so `tools/jochi-loop --dry-run` and a full run work with no agent CLI. The run shows a failed pass and a retry, and a reviewer sending work back to an earlier step. The README quick start leads with it.
 - **README front page** (about 100 lines):
   - A problem statement first: agents report success that is not real; jochi-loop gives every pass a fresh session, trusts only an external check, and leaves one auditable commit per pass. Then a short feature list.
@@ -50,12 +50,12 @@ Done (documentation):
 - The Google Doc ID removed from the live-test index.
 - `AGENTS.md` names `docs/reference.md` as the user contract to keep current.
 - `LICENSE`: MIT, linked from the README.
+- Trial target name and `design/story-pipeline-design.md`: kept as real history (owner's decision, 2026-12-23); the README itself names no private project.
+- CI: `.github/workflows/ci.yml` runs the four verification commands on push and pull request for Python 3.10 to 3.15 (coverage comparison on 3.14 only, the baseline's version) and fails if `.jochi/` is left behind. README badges for CI, license, and Python versions; the README states 3.10 as the minimum.
 
 Still open:
-- Trial target name and `design/story-pipeline-design.md`: kept as history for now; the README itself names no private project.
 - What "jochi" refers to, for the README.
 - `examples/demo` with a stand-in agent, then lead the quick start with it.
-- CI workflow and badges; then state the minimum Python version CI verifies.
 - A link check for README and reference anchors.
 
 ## Stories

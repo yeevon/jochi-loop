@@ -1,5 +1,7 @@
 # jochi-loop
 
+[![CI](https://github.com/yeevon/jochi-loop/actions/workflows/ci.yml/badge.svg)](https://github.com/yeevon/jochi-loop/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Python 3.10 to 3.15](https://img.shields.io/badge/python-3.10%20to%203.15-blue.svg)
+
 **Run AI coding agents in a loop you can trust: each pass is judged by your own check, not by the agent.**
 
 Coding agents often say a task is done when it isn't. Running an agent over and over with a fresh session each time (the [Ralph loop](https://ghuntley.com/ralph/)) helps, but a plain loop can't tell real progress from a confident claim, can't send work back to an earlier step, and leaves no clear record of what changed.
@@ -36,7 +38,7 @@ flowchart LR
 
 ## Quick start
 
-**Requirements:** git, Python 3 (standard library only; tested on 3.14), Linux or another POSIX system (it relies on process groups, so Windows is not supported), and an agent CLI on your `PATH`.
+**Requirements:** git, Python 3.10 or newer (standard library only; CI runs the suite on 3.10 to 3.15), Linux or another POSIX system (it relies on process groups, so Windows is not supported), and an agent CLI on your `PATH`.
 
 ```bash
 git clone https://github.com/yeevon/jochi-loop.git ~/jochi-loop
