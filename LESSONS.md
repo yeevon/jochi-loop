@@ -183,7 +183,7 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 
 ### F-11 · An agent cannot send work upstream
 
-**Status:** Fixed in [STORY-065](features/live-test-observations/stories/STORY-065.md)
+**Status:** Fixed in 3feb86b ([STORY-065](features/live-test-observations/stories/STORY-065.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # STORY-065 · Agents send work back with upstream.json
 
-**Implemented** · Origin: [F-11](../F-11.md) · Decision: [D-11](../../../LESSONS.md#d-11--agents-send-work-back-with-upstreamjson)
+**Implemented** (3feb86b) · Origin: [F-11](../F-11.md) · Decision: [D-11](../../../LESSONS.md#d-11--agents-send-work-back-with-upstreamjson)
 
 An agent that finds a defect in an earlier step's output can have that step rerun, instead of only reporting it or stopping the run with `blocked.json`.
 
