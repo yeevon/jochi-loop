@@ -254,6 +254,44 @@ flowchart LR
 
 Each box is finished only when it has passed on real agent output for Day 1. Nothing later is started before that.
 
+## Telemetry (future feature)
+
+Not scheduled. Collect real-run evidence first, then decide what to build.
+
+### Boundary
+
+Jochi Loop produces events. It never consumes them and never depends on an observer. A telemetry failure must not interrupt a run, and the loop works the same with no observer present.
+
+| Capability | Owner |
+| --- | --- |
+| Event generation, execution state, decision recording | Jochi Loop |
+| Ingestion, storage, historical analysis, agent query tools | Existing tool, not a new project |
+| Workflow recommendations | Host agent |
+
+### Event contract
+
+One JSON object per line (JSONL), standard library only, versioned. Each event carries: schema version, run ID, step ID, pass number, timestamp, event type and event data. This contract is the only integration point.
+
+### Candidate tools
+
+Not tested against Jochi Loop. Capabilities below come from vendor descriptions and need checking before any choice.
+
+| Tool | Best for | Fit |
+| --- | --- | --- |
+| DuckDB | Local SQL over JSONL files, no ingestion service | Lowest adoption cost. Start here |
+| Arize Phoenix | AI evaluation, OpenTelemetry traces, agent access | Needs trace instrumentation or an adapter. Evaluate later |
+| Grafana + Loki | Operational logs and dashboards | Needs log ingestion. Evaluate if dashboards are wanted |
+| OpenTelemetry Collector | Interoperability, parses JSON log files | Lets events reach other tools without an SDK inside the loop. Investigate |
+
+### Basic integration plan
+
+1. Define the event contract and emit events from the runner to a JSONL file under `.jochi/`.
+2. During real-project testing, analyze the files with DuckDB SQL.
+3. Only if the questions outgrow SQL, evaluate Phoenix, Loki or an OpenTelemetry Collector against the same files.
+4. Build a separate observer only if no existing tool answers what the host agent needs.
+
+This also gives the evaluation questions in [backlog WATCH-013 to WATCH-019](../features/backlog/README.md) the evidence they need.
+
 ## Design rules
 
 1. **Prove each piece on a real run before building the next.** No check is written against invented test data.
