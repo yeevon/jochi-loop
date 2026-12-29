@@ -50,7 +50,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-23](F-23.md) | A step var whose value contains a placeholder is never resolved | Fixed (f14419e) | | F-03 |
 | [F-24](F-24.md) | A misspelled placeholder in a prompt file stays as literal text without a warning | Fixed (f14419e) | | F-03 |
 | [F-25](F-25.md) | A `repeated` stop names only a hash, so a producer and reviewer disagreeing takes digging to see | Fixed (f14419e) | | F-09, F-11 |
-| [F-26](F-26.md) | A rerun step is not told what was decided in earlier passes, so rounds can undo each other | Fixed (not yet committed) | [D-13](../../LESSONS.md#d-13--a-rerun-step-is-told-what-earlier-passes-decided) accepted | [STORY-067](stories/STORY-067.md), [WATCH-016](../backlog/WATCH-016.md), [WATCH-017](../backlog/WATCH-017.md) |
+| [F-26](F-26.md) | A rerun step is not told what was decided in earlier passes, so rounds can undo each other | Fixed (b7324e4) | [D-13](../../LESSONS.md#d-13--a-rerun-step-is-told-what-earlier-passes-decided) accepted | [STORY-067](stories/STORY-067.md), [WATCH-016](../backlog/WATCH-016.md), [WATCH-017](../backlog/WATCH-017.md) |
 
 ## Setup effort (from the trial)
 

@@ -1,6 +1,6 @@
 # STORY-067 · Tell a rerun step what earlier passes decided
 
-**Implemented** (not yet committed) · Origin: [F-26](../F-26.md) · Decision: [D-13](../../../LESSONS.md#d-13--a-rerun-step-is-told-what-earlier-passes-decided)
+**Implemented** (b7324e4) · Origin: [F-26](../F-26.md) · Decision: [D-13](../../../LESSONS.md#d-13--a-rerun-step-is-told-what-earlier-passes-decided)
 
 A step that runs again in the same run is given the earlier decisions that concern it, so each round builds on the last instead of undoing it.
 

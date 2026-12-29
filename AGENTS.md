@@ -33,6 +33,21 @@ python3 -O -B jochi/check.py
 python3 -B dev/coverage.py            # add --compare dev/coverage-baseline.json when it exists
 ```
 
+## Modules
+
+`workflow` is the base; `runner` is the top.
+
+| Module | Responsibility |
+| --- | --- |
+| `jochi/workflow.py` | Load, validate, and resolve `workflow.json`; parameters and globs |
+| `jochi/agents.py` | Load, validate, and render `agents.json` |
+| `jochi/processes.py` | Process groups: timeouts, cancellation, and killing everything a command started |
+| `jochi/workspace.py` | Git operations, change detection, path enforcement, working copies, blockers, upstream reports, the undo behind `--run-check` |
+| `jochi/checks.py` | Check execution, findings contract, failure ids |
+| `jochi/state.py` | `.jochi/` paths, persistence, scheduling, validation, pass transitions |
+| `jochi/runner.py` | `Runner` orchestration and the CLI |
+| `jochi/check.py` | The gate command: runs the test modules listed in `jochi/requirements.json` |
+
 ## Maintainer skills
 
 | Skill | Use when |

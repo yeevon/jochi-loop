@@ -255,7 +255,7 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 
 ### F-26 · A rerun step is not told what was decided in earlier passes
 
-**Status:** Fixed, not yet committed ([STORY-067](features/live-test-observations/stories/STORY-067.md))
+**Status:** Fixed (b7324e4) ([STORY-067](features/live-test-observations/stories/STORY-067.md))
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
