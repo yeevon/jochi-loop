@@ -51,6 +51,7 @@ HALTING_OUTCOMES = ('checks-modified', 'blocked', 'check-contract', 'main-tree-m
 DEFAULT_LIMIT = 20
 DEFAULT_CHECK_TIMEOUT = 600
 RUN_BRANCH_PREFIX = 'jochi/'
+EARLIER_REASON_LIMIT = 600  # characters: a wrapped test log repeated for every pass would swamp the prompt
 COMMAND_AGENT = 'command'  # recorded as the agent of a command step's passes
 PROMPT_TEMPLATE = Path(__file__).resolve().parent / 'PROMPT.md'
 CLI = Path(__file__).resolve().parents[1] / 'tools' / 'jochi-loop'
@@ -254,9 +255,35 @@ class Runner:
             or 'none (this step has no earlier steps, so it cannot send work back)',
             'protected': ', '.join(self.protected_globs()),
             'findings': listed,
+            'earlier': self.earlier_passes(step['id']),
             'check': f"{shlex.quote(str(CLI))} --run-check {shlex.quote(step['check'])}",
         }
         return PROMPT_TEMPLATE.read_text(encoding='utf-8').format_map(values)
+
+    def earlier_passes(self, step_id):
+        """F-26: a fresh session cannot know what earlier rounds decided, so it could undo them unaware."""
+        found = state_store.earlier_findings(self.state, step_id) if self.state else []
+        if not found:
+            return 'None.'
+        lines = []
+        for number, reporter, item in found:
+            route = f'`{reporter}` failed with' if item['owner'] == reporter else f"`{reporter}` sent `{item['owner']}`"
+            check = f"{item['check']} · " if item.get('check') else ''
+            reason = ' '.join(item['reason'].split())
+            if len(reason) > EARLIER_REASON_LIMIT:
+                reason = reason[:EARLIER_REASON_LIMIT].rstrip() + '… (cut)'
+            lines.append(f'- Pass {number} · {route}: {check}{reason}')
+        return (
+            f'This run already made these decisions about `{step_id}`, oldest first. Some may be fixed by now:\n\n'
+            + '\n'.join(lines)
+            + '\n\nBefore you decide anything, read the final messages of the passes that raised and answered them, in '
+            f"`{(RUNS / self.state['run_id']).as_posix()}/pass-NN.md` (`{PROGRESS.as_posix()}` lists which step each pass ran; "
+            f'`{STATE.as_posix()}` has the findings in full). These decisions are settled, even where you would '
+            'have chosen differently; they can be evaluated after the run. Reverse one, or ask for the opposite, only if '
+            'it made something fail or contradicts the step instructions or their sources, and say which in your finding '
+            'or final message. Preference is not a reason. Judge everything else in the current files afresh. If the '
+            'step instructions say to disregard earlier passes, follow the step instructions.'
+        )
 
     # Agent and external check execution
 
@@ -526,6 +553,7 @@ class Runner:
             self.out(notice)
 
         check_rc = 0
+        check_findings = []
         if halted:
             state['stop_reason'] = halted
             outcome = log_failure = halted.replace(' ', '-')
@@ -534,12 +562,14 @@ class Runner:
             outcome = log_failure = 'blocked'
         elif upstream:
             # The agent says its step cannot be judged until the ancestor is fixed, so its check is skipped.
+            check_findings = [upstream]
             outcome, log_failure, _ = state_store.apply_check_result(
-                state, self.workflow, step_id, guard_findings, [upstream]
+                state, self.workflow, step_id, guard_findings, check_findings
             )
         elif command_findings or self.workflow['steps_by_id'][step_id]['check'] is None:
+            check_findings = command_findings or []
             outcome, log_failure, notice = state_store.apply_check_result(
-                state, self.workflow, step_id, guard_findings, command_findings or []
+                state, self.workflow, step_id, guard_findings, check_findings
             )
             if notice:
                 self.out(notice)
@@ -562,14 +592,17 @@ class Runner:
             state['stop_reason'] = first_stop
 
         exit_code = check_rc if check_rc else (0 if outcome == 'pass' else 1)
-        self.record_pass(step_id, passes, base, message, outcome, exit_code, log_failure)
+        # A pass that broke the path rules or the owner rule keeps only the findings the step was given.
+        kept = guard_findings or outcome == 'check-contract'
+        findings = state['steps'][step_id]['findings'] if kept else check_findings
+        self.record_pass(step_id, passes, base, message, outcome, exit_code, log_failure, findings)
         return outcome
 
     def record_unapplied(self, step_id, passes, base, message, outcome):
         """Record a batch member whose result was not applied (`superseded` or `discarded`)."""
         self.record_pass(step_id, passes, base, message, outcome, 1, outcome)
 
-    def record_pass(self, step_id, passes, base, message, outcome, exit_code, log_failure):
+    def record_pass(self, step_id, passes, base, message, outcome, exit_code, log_failure, findings=()):
         """Append the attempt, write the pass message and progress line, save state, and commit."""
         state = self.state
         state['passes'] = passes
@@ -578,6 +611,7 @@ class Runner:
             'agent': self.pass_agent(step_id),
             'exit_code': exit_code,
             'outcome': outcome,
+            **({'findings': list(findings)} if findings else {}),
         })
         next_id = self.next_ready_step()
         state['step_id'] = next_id

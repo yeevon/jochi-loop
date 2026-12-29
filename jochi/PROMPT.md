@@ -24,6 +24,10 @@ Edits outside the writable paths are reverted and fail the pass. Modifying any p
 
 {findings}
 
+## Earlier passes
+
+{earlier}
+
 ## Verification and blockers
 
 Run `{check}` from the repository root and fix every finding owned by `{step_id}`. This runs the step's check and then undoes any files the check itself writes, so run it exactly as shown; the runner runs the check again after your pass and keeps those writes. If `{check}` exits non-zero solely with findings owned by an upstream step, leave them reported and stop so the runner retriggers that upstream step — never suppress upstream findings, edit files belonging to other steps, or write `blocked.json` for upstream findings.

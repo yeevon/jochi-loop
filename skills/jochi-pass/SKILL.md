@@ -15,9 +15,12 @@ Read the rendered prompt for this pass:
 - Step instructions
 - Declared writable path globs (`writes`), common blocker path (`blocked.json`), common upstream report path (`upstream.json`), the earlier steps this step builds on, and protected path globs (`protected` plus `.jochi/**`)
 - Any active findings owned by the active step (from its own check or routed from a downstream review step)
+- What earlier passes of this run decided about the active step (`Earlier passes`), and where their full record is
 - The command that runs the active step's check (`tools/jochi-loop --run-check <check>`)
 
 ## Steps
+
+If `Earlier passes` lists anything, first read the pass messages it points to. Those decisions are settled, even where you would have chosen differently: reverse one, or ask for the opposite, only if it made something fail or contradicts the step instructions or their sources, and say which. Preference is not a reason. Judge everything else in the current files afresh. Step instructions that say to disregard earlier passes win.
 
 1. Complete only the active step named in the prompt. Leave outputs belonging to other steps untouched.
 2. Edit only files matching the active step's declared `writes` globs (or repo-root `blocked.json` when blocked, or `upstream.json` when sending work back). Never modify any `protected` path or `.jochi/**`.

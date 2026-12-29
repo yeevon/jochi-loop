@@ -117,6 +117,14 @@ Edits outside the step's `writes` are reverted and reported as a `paths` finding
 
 A downstream step's check may report findings owned by one of its ancestors. The runner marks that ancestor `needs_retry` with those findings, resets its descendants, and reruns it, so a reviewer step can send work back to the specialist at fault without rerunning unrelated siblings. The same failure repeating (same owner and check) stops the run as `repeated <id>`: twice in a row, or 3 times for one step since that step last passed, which catches a review that cycles through the same few failures (A, B, A, B, A). A failure id names which owners and checks failed, not the specific problems, so a reviewer that keeps finding new problems under the same check name can also stop this way; the per-step limit bounds loops that do not repeat.
 
+### Earlier passes
+
+Every pass is a fresh session, so the prompt tells a step what earlier passes of the same run decided about it. Its `Earlier passes` section lists, oldest first, each finding the step reported and each finding sent to it, with the pass number, and points to the pass messages, `progress.md` and `state.json` for the full record. The agent is told to read them and to treat those decisions as settled, even debatable ones: you can evaluate them after the run. It may reverse one only if it made something fail or contradicts the step instructions or their sources, and must say which; preference is not a reason. It judges everything else in the current files afresh. A step with no such findings sees `None.` Reasons are flattened to one line and cut at 600 characters; `state.json` keeps them whole.
+
+There is nothing to configure. A prompt file that tells the agent to disregard earlier passes is followed: that is the author's choice, and the runner does not check for it.
+
+A rerun does not delete anything: the files that the later steps wrote stay in place until those steps run again.
+
 ### Concurrent steps
 
 With `--max-workers N` above 1, steps whose `after` dependencies have all passed run at the same time:
@@ -185,7 +193,7 @@ Each agent has a non-empty `command` list (executable first) and an optional `cw
 ## `.jochi/` layout
 
 ```
-.jochi/state.json                 run state (written atomically after every pass)
+.jochi/state.json                 run state, with each pass's findings (written atomically after every pass)
 .jochi/progress.md                one line per pass: time, agent, step, pass, the step's attempt number, check exit, failure id, base commit
 .jochi/runs/<run_id>/pass-NN.md   the agent's final message for each pass
 ```

@@ -15,6 +15,7 @@
     "tests.test_stop",
     "tests.test_upstream",
     "tests.test_command_steps",
-    "tests.test_authoring"
+    "tests.test_authoring",
+    "tests.test_earlier_passes"
   ]
 }

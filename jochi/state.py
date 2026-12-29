@@ -112,6 +112,7 @@ def ready_batch(state, workflow, size):
 
 
 def _validate_finding_list(items, expected_owner, label):
+    """`expected_owner` is None when the findings may belong to any step (attempt history)."""
     if not isinstance(items, list):
         raise Stop(f'Invalid state file {STATE}: {label} must be a list')
     for idx, item in enumerate(items):
@@ -121,7 +122,7 @@ def _validate_finding_list(items, expected_owner, label):
         reason = item.get('reason')
         if not isinstance(owner, str) or not owner.strip():
             raise Stop(f"Invalid state file {STATE}: {label}[{idx}] missing non-empty 'owner'")
-        if owner != expected_owner:
+        if expected_owner is not None and owner != expected_owner:
             raise Stop(
                 f'Invalid state file {STATE}: {label}[{idx}] owner {owner!r} '
                 f'does not match step {expected_owner!r}'
@@ -212,6 +213,8 @@ def validate_steps_state(previous, resolved):
                 raise Stop(
                     f"Invalid state file {STATE}: steps[{sid!r}].attempt_history[{idx}].outcome must be non-empty"
                 )
+            # Absent when the pass had none, and in runs saved before F-26.
+            _validate_finding_list(rec.get('findings', []), None, f'steps[{sid!r}].attempt_history[{idx}].findings')
 
         if 'last_failure' not in entry:
             raise Stop(f"Invalid state file {STATE}: steps[{sid!r}] missing 'last_failure'")
@@ -322,6 +325,20 @@ def apply_check_result(state, workflow, step_id, guard_findings, check_findings)
     if counts[outcome] >= REPEAT_LIMIT and not state['stop_reason']:
         state['stop_reason'] = f'repeated {outcome}'
     return result
+
+
+def earlier_findings(state, step_id):
+    """(pass, reporter, finding) for every finding `step_id` reported or was sent in this run, oldest first (F-26)."""
+    return sorted(
+        (
+            (record['pass'], reporter, item)
+            for reporter, entry in state['steps'].items()
+            for record in entry['attempt_history']
+            for item in record.get('findings', [])
+            if step_id in (reporter, item['owner'])
+        ),
+        key=lambda found: found[0],
+    )
 
 
 def recurring_failure(state, fid):

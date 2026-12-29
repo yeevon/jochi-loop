@@ -50,6 +50,7 @@ Items stay here as observations. They are not stories: pick one up only when the
 | [F-23](F-23.md) | A step var whose value contains a placeholder is never resolved | Fixed (f14419e) | | F-03 |
 | [F-24](F-24.md) | A misspelled placeholder in a prompt file stays as literal text without a warning | Fixed (f14419e) | | F-03 |
 | [F-25](F-25.md) | A `repeated` stop names only a hash, so a producer and reviewer disagreeing takes digging to see | Fixed (f14419e) | | F-09, F-11 |
+| [F-26](F-26.md) | A rerun step is not told what was decided in earlier passes, so rounds can undo each other | Fixed (not yet committed) | [D-13](../../LESSONS.md#d-13--a-rerun-step-is-told-what-earlier-passes-decided) accepted | [STORY-067](stories/STORY-067.md), [WATCH-016](../backlog/WATCH-016.md), [WATCH-017](../backlog/WATCH-017.md) |
 
 ## Setup effort (from the trial)
 
@@ -107,3 +108,12 @@ Real runs on day 1 (20-pass limit, stages 0 to 4). The adapter and the stage 0 c
   - **Not covered:** a passing stage 4, review-4, a `repeated` stop ([F-25](F-25.md)), and concurrent steps ([BUG-022](../04-concurrent-isolation/bugs/BUG-022.md)).
 
 Comparison with Ralph on day 1, as of run-003: Ralph's last run (r13) stopped as `repeated` at stage 0 after 4 passes, on a baseline error in the plan check. jochi's runs reached stage 1, but only after adapter changes, and no run had passed a stage review. Pass counts were not comparable because jochi counted each review as a pass (F-10). Since then, run-007 passed review-1 and reached stage 2, and the loop count from the F-10 fix makes pass counts comparable.
+
+### SQL engine against SQLite (2026-12-28, codex, `--max-workers 2`)
+
+A new local test repo: `design`, then `parser` and `values` in parallel, `engine`, `compare` (a command step with 1,083 queries) and `triage`. Run with the F-26 fix and, from the first comparison on, also with `ead4c97`.
+
+- Both runs completed in 9 passes with one send-back (`triage` to `engine`, one `BETWEEN` bug): 1,074 of 1,083 queries matched at first, then all of them. Both engines also matched on all of 13,479 queries generated afterwards.
+- The commit audit was clean on both (9 of 9) and no working copies were left behind. No jochi-loop fault was found.
+- With the fix, the rerun steps opened the earlier pass records; without it, none did. One send-back was too few to show a difference in outcome.
+- The first `triage` session on both sides read the comparison script outside the repo, because the report left out the table definitions. The `engine` sessions did not open that folder.

@@ -253,6 +253,16 @@ Trade-off accepted by the owner: a loop that never settles can cost up to about 
 | A top-level `setup` command run once per run | Rejected | Covers F-07 only, and needs its own rules for resume, failure and commits. |
 | Keep doing it inside checks | Rejected | Mixes judging with doing, and it is what forced the trial's adapter. |
 
+### F-26 · A rerun step is not told what was decided in earlier passes
+
+**Status:** Fixed, not yet committed ([STORY-067](features/live-test-observations/stories/STORY-067.md))
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Keep each pass's findings in the state and list the relevant ones in the prompt, with the paths of the full record (D-13) | Chosen | Works in every workflow with no configuration, and gives the reason for a decision where it is needed. |
+| Only point the prompt at `.jochi/` | Rejected | The logs held a failure hash and the agent's own summary, not the findings. |
+| Stop or warn when a file returns to an earlier version | Not now | Treats the symptom; add it if rounds still undo each other knowingly. |
+
 ## Architectural decisions
 
 Decisions that change or clarify the runner's contract. Each one records the issues it applies to, its context, the decision, and its consequences.
@@ -271,6 +281,7 @@ Decisions that change or clarify the runner's contract. Each one records the iss
 | [D-10](#d-10--a-failure-that-returns-3-times-since-the-step-last-passed-is-a-repeat) · A failure that returns 3 times since the step last passed is a repeat | F-09 | Accepted |
 | [D-11](#d-11--agents-send-work-back-with-upstreamjson) · Agents send work back with upstream.json | F-11 | Accepted |
 | [D-12](#d-12--command-steps-run-a-command-instead-of-an-agent) · Command steps run a command instead of an agent | F-07, F-08 | Accepted |
+| [D-13](#d-13--a-rerun-step-is-told-what-earlier-passes-decided) · A rerun step is told what earlier passes decided | F-26 | Accepted |
 
 ### D-01 · Aliases map to step ids; step ids stay the only internal owner
 
@@ -459,3 +470,17 @@ Every check receives `JOCHI_STEP` (the active step id) and `JOCHI_ANCESTORS` (a 
 - A command that fails on its own is retried once before the run stops as `repeated`, since nothing changes between identical runs; a flaky command gets one more chance.
 - Checks can go back to only judging; D-04 still lets them write for the cases that need it.
 
+### D-13 · A rerun step is told what earlier passes decided
+
+**Status:** Accepted · **Issues:** [F-26](features/live-test-observations/F-26.md) · Based on L-04
+
+**Context:** A fresh session per pass keeps an agent from trusting its own earlier claims, but it also hid the reasons for earlier decisions. In a real run a reviewer asked for a change, the next reviewer asked for the opposite, and the third passed the original file.
+
+**Decision:**
+- Each pass's findings are kept in its `attempt_history` entry. The prompt lists those the step reported or was sent, oldest first, and says where the full record is.
+- Earlier decisions are settled, even debatable ones: they are evaluated after the run, not reargued during it. The agent may reverse one only if it made something fail or contradicts the step instructions or their sources, and must say which; preference is not a reason. It judges everything else afresh. The runner does not enforce this; the check stays the only judge.
+- The author's prompt wins. If it says to disregard earlier passes, the runner neither overrides nor reports it.
+
+**Consequences:**
+- A reviewer now sees its predecessors' findings, which costs some independence. A run may finish with a debatable choice in place; that is intended, since rounds spent rearguing it cost tokens without moving the work forward.
+- Prompts grow with each failed round. Reasons are cut at 600 characters, and the per-step limit bounds the number of rounds.
